@@ -8,13 +8,23 @@ To build from source, install the Xcode Command Line Tools and run `make run` in
 
 ## Run the mainframe
 
-Press **Start** or **Space**. The numbers on the schematic match the switches and mixer channels. Click a switch to enable or disable a component. An orange lamp means the unit is enabled. When it works, the lamp turns green and the unit lights up on the schematic.
+Press **Start** or **Space**. **Job Path** shows all seven cabinets. Each switch below the display turns its cabinet on or off. An orange lamp means the unit is enabled. When it works, the lamp turns green and the cabinet lights up.
 
 The units share jobs by default. A bright line below the cabinets connects the active unit to the processor in the center. A job might start with a stack of cards, pass through the relays and processor, seek on a disk and finish with a printout. To let the units work independently, uncheck **Mixer → Link Jobs** in the menu bar or press **L**.
 
-- **Intensity** sets the pace of the whole room. Turn it up for shorter pauses and longer bursts. At zero, only the idle machinery runs.
-- **Fan** adjusts airflow. Set it to zero to hear just the machinery.
+- **Intensity** sets the pace of the whole room. Turn it up for shorter pauses and longer bursts. At zero, only the idle machinery runs. Linked jobs use one unit at a time through 50%. Above 50%, two units can work together. For example, a SCSI transfer can start during a Winchester seek. Higher settings make these overlaps more frequent. Both operations appear on Job Path.
+- **Fan** controls the soft airflow and idle motor hum together. At zero, you hear the work itself, with quiet gaps between jobs.
 - **Master** sets the output level. The up and down arrow keys also adjust it.
+
+## Inspect a component
+
+Click a cabinet on the display to open its cutaway. You can inspect a powered-off unit or adjust it before switching it on. The keys below the display still control power.
+
+Click a tick to set the knob or drag around the rim to turn it. You can also scroll over the knob or drag in a straight line from its center or number. Up and right increase the value. Hold **Shift** while dragging for finer adjustments.
+
+Blue controls **Frequency**, mint controls **Activity**, white controls **Volume** and coral controls **Pan**. Double-click Pan to center it. The cutaway and Mixer share the same settings.
+
+Click **← Job Path** or press **Esc** to return to the schematic. This keeps playback and any solo running.
 
 ## Compact mode
 
@@ -24,7 +34,7 @@ Press **M** for a quick mixer adjustment, then **M** or **Done** to return to th
 
 ## Mix the room
 
-Click **Mixer** or press **M** to reveal four sliders above each unit’s switch. Click **Done** or press **M** again to return to the schematic. Playback continues in both views.
+Click **Mixer** or press **M** to reveal four sliders above each unit’s switch. Click **Done** or press **M** again to return to the previous view.
 
 - **Frequency** sets the share of jobs that use this component. At 100% it joins every job. At 10% it joins about one in ten, with some variation in spacing. In independent or solo mode, higher values shorten the wait between bursts.
 - **Activity** sets how much work the unit does each time, such as the number of disk seeks, cards or printed lines.
@@ -33,13 +43,13 @@ Click **Mixer** or press **M** to reveal four sliders above each unit’s switch
 
 For a busy mainframe with occasional reports, set the processor to 100% Frequency, the drives to 85% and 65%, and the printer to 10%. Raise the printer’s Activity for longer reports. Setting either Frequency or Activity to zero keeps that unit idling. Switch its key off for silence.
 
-**Option-click** a switch or press **1–7** in panel order to hear one unit alone. Use the left and right arrows to adjust its Activity. Press **Esc** or repeat the shortcut to restore the mix. The full panel also has an **End solo** button.
+**Option-click** a switch or press the number printed on it (**1–7**) to hear one unit alone. Use the left and right arrows to adjust its Activity. Repeat the shortcut or click **End solo** to restore the mix. **Esc** also ends solo once you’re out of the cutaway.
 
 ## Preferences and playback
 
-The app remembers Intensity, per-unit settings and whether jobs are linked. It starts in standby. Older mixes follow their component names into the fixed layout. If a component was assigned more than once, the first enabled copy takes priority.
+The app remembers Intensity, Fan, per-unit settings and whether jobs are linked. It starts in standby. Older mixes follow their component names into the fixed layout. If a component was assigned more than once, the first enabled copy takes priority.
 
-The light to the left of **MAINFRAME SOUNDS** turns on while any unit works and goes dark between jobs. It’s visible in both layouts. Choose **Appearance → Display Color → Green** or **Amber** to change the light, schematic and mixer displays together. The app remembers this independently of the light or dark panel finish.
+The light to the left of **MAINFRAME SOUNDS** turns on while any unit works and goes dark between jobs. It’s visible in both layouts. The multicolor display stays the same with either panel finish.
 
 Toggle clicks and slider ticks in **Mainframe Sounds → Control Sounds**. Choose Follow System, Light or Dark from the Appearance menu. Drag a corner to resize the panel or use the green window button for fullscreen. Minimize to keep listening while the display sleeps.
 

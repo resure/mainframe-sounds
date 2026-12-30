@@ -153,13 +153,12 @@ static inline float machine_sample(Machine *m, int model, float activity, float 
     float fan = machine_turn(&m->fan, 28.8f * speed);
     float blade = machine_turn(&m->blade, speed * (198.7f + 5.f * m->flutter));
     float mains = machine_turn(&m->mains, 60.f);
-    float power = .028f * machine_sine(mains * 2.f) + .009f * machine_sine(mains * 4.f + .21f);
-    float wind = .82f * (m->draft - m->bass) + .115f * (m->air - m->draft);
+    float power = .023f * machine_sine(mains * 2.f) + .009f * machine_sine(mains * 4.f + .21f);
+    float wind = .68f * (m->draft - m->bass) + .14f * (m->air - m->draft);
     wind *= 1.f + .13f * machine_sine(fan);
-    wind *= airflow;
-    float blades = (.23f + .77f * airflow) * (.036f * machine_sine(blade) + .026f * machine_sine(7.f * fan));
+    float blades = .029f * machine_sine(blade) + .021f * machine_sine(7.f * fan);
     float humLevel = model == 2 ? .36f : 1.f;
-    float sound = humLevel * power + (wind + humLevel * blades) * speed;
+    float sound = airflow * (humLevel * power + (wind + humLevel * blades) * speed);
     if (model != 2) sound *= model == 3 ? .69f : .32f;
     if (activity <= .001f || speed <= .78f) {
         m->load = 0;

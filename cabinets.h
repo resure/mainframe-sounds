@@ -9,63 +9,8 @@ static const struct { int width,height,paper; } cabinetSize[count]={
 
 typedef struct {
     CGContextRef c;
-    unsigned body,off,low,mid,lit;
+    unsigned body,off,low,mid,lit,signal;
 } CabinetInk;
-
-static unsigned cabinetTone(unsigned idle,unsigned live,CGFloat light){
-    unsigned result=0;
-    for(int i=0;i<=16;i+=8){
-        CGFloat a=(idle>>i)&255,b=(live>>i)&255;
-        result|=(unsigned)(a+(b-a)*light+.5)<<i;
-    }
-    return result;
-}
-
-static void cabStroke(CGContextRef c,unsigned rgb,CGFloat width){
-    CGContextSetRGBStrokeColor(c,(rgb>>16)/255.,((rgb>>8)&255)/255.,(rgb&255)/255.,1);
-    CGContextSetLineWidth(c,width);
-}
-
-static void cabFill(CGContextRef c,unsigned rgb){
-    CGContextSetRGBFillColor(c,(rgb>>16)/255.,((rgb>>8)&255)/255.,(rgb&255)/255.,1);
-}
-
-static void cabBar(CGContextRef c,CGFloat x,CGFloat y,CGFloat w,CGFloat h,unsigned rgb){
-    cabFill(c,rgb);
-    CGContextFillRect(c,CGRectMake(x,y,w,h));
-}
-
-static void cabLine(CGContextRef c,CGFloat x,CGFloat y,CGFloat x2,CGFloat y2,unsigned rgb,CGFloat width){
-    cabStroke(c,rgb,width);
-    CGContextMoveToPoint(c,x,y);
-    CGContextAddLineToPoint(c,x2,y2);
-    CGContextStrokePath(c);
-}
-
-static void cabFrame(CGContextRef c,CGFloat x,CGFloat y,CGFloat w,CGFloat h,CGFloat radius,
-                     unsigned rgb,CGFloat width,unsigned fill){
-    CGRect rect=CGRectMake(x,y,w,h);
-    if(radius>0){
-        CGPathRef path=CGPathCreateWithRoundedRect(rect,radius,radius,NULL);
-        CGContextAddPath(c,path);
-        CGPathRelease(path);
-    }else CGContextAddRect(c,rect);
-    cabStroke(c,rgb,width);
-    if(fill)cabFill(c,fill);
-    CGContextDrawPath(c,fill?kCGPathFillStroke:kCGPathStroke);
-}
-
-static void cabCircle(CGContextRef c,CGFloat x,CGFloat y,CGFloat r,unsigned fill,unsigned stroke,CGFloat width){
-    CGRect rect=CGRectMake(x-r,y-r,2*r,2*r);
-    if(fill){
-        cabFill(c,fill);
-        CGContextFillEllipseInRect(c,rect);
-    }
-    if(stroke){
-        cabStroke(c,stroke,width);
-        CGContextStrokeEllipseInRect(c,rect);
-    }
-}
 
 static void cabVents(const CabinetInk *p,CGFloat x,CGFloat y,int w,int n,CGFloat pitch){
     cabStroke(p->c,p->low,.8);
@@ -77,7 +22,7 @@ static void cabVents(const CabinetInk *p,CGFloat x,CGFloat y,int w,int n,CGFloat
 }
 
 static void cabLamps(const CabinetInk *p,CGFloat x,CGFloat y,int n,CGFloat pitch,unsigned state){
-    for(int i=0;i<n;i++)cabBar(p->c,x+i*pitch,y,pitch*.58,2.8,(state>>i)&1?p->lit:p->off);
+    for(int i=0;i<n;i++)cabBar(p->c,x+i*pitch,y,pitch*.58,2.8,(state>>i)&1?p->signal:p->off);
 }
 
 static void cabFascia(const CabinetInk *p,int w,int y,int n,float energy){
@@ -107,11 +52,11 @@ static void cabProcessor(const CabinetInk *p,int w,float phase,float energy){
             cabLamps(p,23+i*33,94+8*r,6,4.6,lamps);
         }
     }
-    for(int i=0;i<3;i++){
-        int x=131+i*18;
-        cabCircle(c,x,103,6.5,p->body,p->lit,1.2);
-        double a=i*1.05-2.4;
-        cabLine(c,x,103,x+6*cos(a),103+6*sin(a),p->mid,1.5);
+    for(int i=0;i<2;i++){
+        int x=135+i*24;
+        cabCircle(c,x,103,8.5,phosphor.accent[i?3:0],0,0);
+        double a=i?-.98:-2.36;
+        cabLine(c,x,103,x+9*cos(a),103+9*sin(a),p->body,2.2);
     }
     cabLamps(p,126,118,10,4.7,0x159u|(1u<<(int)(9*energy)));
     cabLine(c,18,127,176,127,p->mid,.9);
@@ -159,7 +104,7 @@ static void cabDisk(const CabinetInk *p,int w,float phase,float energy){
     CGContextAddLines(c,arm,3);
     CGContextClosePath(c);
     CGContextDrawPath(c,kCGPathFillStroke);
-    cabLine(c,-35,-17,-41,-20,p->lit,3);
+    cabLine(c,-35,-17,-41,-20,p->signal,3);
     CGContextRestoreGState(c);
     cabCircle(c,83,114,9,p->body,p->lit,1.4);
     cabCircle(c,83,114,4,p->body,p->mid,1);
@@ -181,11 +126,11 @@ static void cabScsi(const CabinetInk *p,int w,float phase,float energy){
         }
         CGContextStrokePath(c);
         cabLine(c,17,y+24,59,y+24,p->low,.9);
-        if(seek)cabLine(c,17,y+24,17+42*energy,y+24,p->lit,2);
+        if(seek)cabLine(c,17,y+24,17+42*energy,y+24,p->signal,2);
         cabCircle(c,w-24,y+11.5,3.6,p->body,p->mid,1.1);
         cabLine(c,w-25,y+9.5,w-23,y+13.5,p->mid,.9);
-        cabBar(c,66,y+22,5,3,seek?p->lit:p->mid);
-        cabBar(c,74,y+22,5,3,p->lit);
+        cabBar(c,66,y+22,5,3,seek?p->signal:p->mid);
+        cabBar(c,74,y+22,5,3,p->signal);
         cabFrame(c,w-29,y+22,9,3,0,p->mid,1,0);
     }
     cabVents(p,14,140,w-28,4,4);
@@ -200,7 +145,7 @@ static void cabRelays(const CabinetInk *p,int w,uint32_t contacts,float energy){
         unsigned pair=(contacts>>(2*i))&3;
         cabFrame(c,x,y,19,26,1,pair?p->lit:p->low,.8,0);
         for(int j=0;j<4;j++)cabLine(c,x+4,y+15+2*j,x+15,y+15+2*j,pair?p->mid:p->low,.9);
-        cabLine(c,x+4,y+6,x+15,y+(pair?6:11),pair?p->lit:p->mid,1.1);
+        cabLine(c,x+4,y+6,x+15,y+(pair?6:11),pair?p->signal:p->mid,1.1);
         cabCircle(c,x+4,y+6,1.6,pair&1?p->lit:p->mid,0,0);
         cabCircle(c,x+15,y+6,1.6,pair&2?p->lit:p->mid,0,0);
     }
@@ -219,7 +164,7 @@ static void cabTape(const CabinetInk *p,int w,float phase,float energy){
             double a=k*M_PI/3+i*.37-phase;
             cabCircle(c,x+11*cos(a),62+11*sin(a),3.7,p->body,p->mid,.9);
         }
-        cabCircle(c,x,62,4,p->body,p->lit,1.1);
+        cabCircle(c,x,62,4,p->body,p->signal,1.1);
         cabLine(c,x-20*s,68,x-10*s,102,p->lit,1.1);
         cabLine(c,x-10*s,102,58-15*s,128,p->lit,1.1);
         cabCircle(c,x-6*s,99,5.5,p->body,p->mid,1);
@@ -280,7 +225,7 @@ static void cabPrinter(const CabinetInk *p,int w,float position,float energy){
         if(lengths[j])cabLine(c,33,y,33+lengths[j],y,p->mid,j?.95:1.75);
         else for(int i=0;i<13;i++)cabLine(c,32+i*4,y,34+i*4,y,p->low,.9);
     }
-    if(position>0)cabLine(c,33,-7,33+49*position,-7,p->lit,1);
+    if(position>0)cabLine(c,33,-7,33+49*position,-7,p->signal,1);
     cabFrame(c,10,4,w-20,38,2,p->mid,1,p->body);
     cabLine(c,16,13,99,13,p->low,.9);
     cabLine(c,16,28,99,28,p->mid,1);
@@ -290,7 +235,7 @@ static void cabPrinter(const CabinetInk *p,int w,float position,float energy){
     cabVents(p,head+3,16,11,3,3);
     cabFrame(c,15,52,34,8,1,p->mid,.9,0);
     for(int i=0;i<4;i++){
-        if(i==3 || i<3*energy)cabBar(c,63+i*9,53,6,6,p->lit);
+        if(i==3 || i<3*energy)cabBar(c,63+i*9,53,6,6,p->signal);
         else cabFrame(c,63+i*9,53,6,6,.5,p->mid,.8,0);
     }
     cabFrame(c,11,70,w-22,63,1,p->mid,.9,0);
@@ -302,17 +247,18 @@ static void cabPrinter(const CabinetInk *p,int w,float position,float energy){
 static void drawCabinet(CGContextRef c,int model,float phase,float energy,uint32_t contacts,CGFloat light){
     CabinetInk p={
         .c=c,
-        .body=cabinetTone(amber?0x241608:0x09201a,amber?0x322109:0x0b3024,light),
-        .off=cabinetTone(amber?0x5e4017:0x1c503f,amber?0x754b1a:0x215d45,light),
-        .low=cabinetTone(amber?0x996126:0x31745a,amber?0xc87526:0x429967,light),
-        .mid=cabinetTone(amber?0xc7802e:0x4da17c,amber?0xffb53f:0x6bde9b,light),
-        .lit=cabinetTone(amber?0xfac25c:0x77d6a1,phosphor.bright,light)
+        .body=phosphor.field,
+        .off=cabinetTone(0x393942,0x475058,light),
+        .low=cabinetTone(0x5e5e71,0x9b9baa,light),
+        .mid=cabinetTone(0x8c8c9f,0xdadbe4,light),
+        .lit=cabinetTone(0xb4b4c4,phosphor.bright,light),
+        .signal=cabinetTone(model==mainframe?0x51bda0:0xb4b4c4,phosphor.accent[1],light)
     };
     int w=cabinetSize[model].width,h=cabinetSize[model].height;
     energy=fminf(1,fmaxf(0,energy));
     CGContextSaveGState(c);
     CGContextSetLineJoin(c,kCGLineJoinRound);
-    cabFrame(c,2,.625,w-4,h-.125,2,p.mid,1.15,p.body);
+    cabFrame(c,2,.9,w-4,h-.5,2,p.lit,1.8,p.body);
     cabLine(c,3,1,w-3,1,p.lit,1);
     cabLine(c,7,8,7,h-5,p.low,.7);
     cabLine(c,w-7,8,w-7,h-5,p.low,.7);

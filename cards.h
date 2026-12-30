@@ -81,7 +81,7 @@ static inline float card_sample(CardReader *c, float activity, float speed, floa
     c->brush += .14f * (noise - c->brush);
     c->edge += .47f * (noise - c->edge);
     float motor = machine_turn(&c->motor, speed * (58.6f + 1.6f * c->drive + 2.4f * c->rumble));
-    float sound = .006f * machine_sine(motor * 2) + .007f * machine_sine(motor) + .026f * airflow * c->rumble;
+    float sound = airflow * (.005f * (machine_sine(motor * 2) + machine_sine(motor)) + .013f * (c->rumble + c->brush));
     if (!c->group && c->drive < .0001f) {
         c->drive = 0;
         return sound * speed;

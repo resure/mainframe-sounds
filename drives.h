@@ -95,13 +95,13 @@ static inline float drive_sample(Drive *d, int model, float activity, float spee
     if (d->spindle >= 1) d->spindle -= 1;
     float angle = tau * d->spindle;
     float rotor = sinf(angle);
-    float hum = .050f * rotor + .040f * sinf(2 * angle + .4f)
+    float hum = .041f * rotor + .034f * sinf(2 * angle + .4f)
               + .026f * sinf(3 * angle) + .016f * sinf(6 * angle);
     float bearing = (.019f + 2.2f * d->drift) * sinf(12 * angle + .3f * rotor)
                   + .012f * sinf((model ? 24 : 34) * angle);
-    float wash = .58f * d->rumble + .118f * d->air + .048f * d->hiss;
+    float wash = .35f * d->rumble + .15f * d->air + .04f * d->hiss;
     const float motorLevel = .30f;
-    float motor = speed * (motorLevel * hum + (airflow * wash + motorLevel * .65f * bearing) * (.93f + .07f * rotor));
+    float motor = speed * airflow * (motorLevel * hum + (wash + motorLevel * .65f * bearing) * (.93f + .07f * rotor));
 
     float impulse = 0;
     if (activity <= 0 || speed <= .96f) d->burst = d->steps = d->delay = 0;
@@ -130,5 +130,6 @@ static inline float drive_sample(Drive *d, int model, float activity, float spee
         m->y = c[1] * x + c[0] * m->y;
         sound += m->y;
     }
+    if (!airflow && d->meter < .000001f) return 0;
     return 1.11f * sound / (1 + 1.3f * sound * sound);
 }

@@ -14,23 +14,65 @@ static void audition(int model,int activity){
 }
 
 static void backgroundTest(void){
-    for(int model=winchester;model<=mainframe;model++){
-        Bank idle={.speed=1},busy=idle,fan=idle;
-        double hum=0,work=0,air=0;
+    const double lowPass=1-exp(-2*M_PI*200/48000);
+    for(int model=0;model<count;model++){
+        Bank idle={.speed=1},busy=idle,fan=idle,both=idle;
+        double work=0,air=0,bass=0,low=0,treble=0,previous=0;
         for(int i=0;i<48000;i++){
-            float motor=sourceSample(&idle,model,0,0);
-            float action=sourceSample(&busy,model,.85f,0)-motor;
-            float wash=sourceSample(&fan,model,0,1)-motor;
-            hum+=motor*motor;
+            float silent=sourceSample(&idle,model,0,0);
+            float action=sourceSample(&busy,model,.85f,0);
+            float wash=sourceSample(&fan,model,0,1);
+            sourceSample(&both,model,.85f,1);
+            assert(silent==0);
             work+=action*action;
             air+=wash*wash;
+            low+=lowPass*(wash-low);
+            bass+=low*low;
+            treble+=(wash-previous)*(wash-previous);
+            previous=wash;
+            if(i%frames==frames-1){
+                Motion a=motion(&busy,model),b=motion(&both,model);
+                assert(a.busy==b.busy && a.energy==b.energy);
+                assert(a.position==b.position && a.contacts==b.contacts);
+            }
         }
-        double idleRms=sqrt(hum/48000),actionRms=sqrt(work/48000),fanRms=sqrt(air/48000);
-        assert(idleRms>.004 && idleRms<.020);
-        assert(actionRms>2.5*idleRms && actionRms>(model==mainframe?.020:.050));
-        assert(fanRms>.045 && fanRms<.090);
+        double actionRms=sqrt(work/48000),fanRms=sqrt(air/48000);
+        assert(actionRms>(model<mainframe?.050:model==mainframe?.020:.012));
+        assert(fanRms>(model<=mainframe?.045:.001) && fanRms<.090);
+        assert(sqrt(bass/48000)<.033);
+        if(model<=dotMatrix)assert(treble>.10*air && treble<.65*air);
     }
-    puts("Quiet idle motors, distinct seeks and processor activity, and independent fan levels OK");
+    puts("Silent idle at zero Fan, reduced bass and independent work sounds and timing OK");
+}
+
+static double idleEnergy(int warmup,int blocks){
+    Stereo buf[frames];
+    for(int i=0;i<warmup;i++)render(buf);
+    double energy=0;
+    for(int b=0;b<blocks;b++){
+        render(buf);
+        for(int i=0;i<frames;i++)energy+=buf[i].left*buf[i].left+buf[i].right*buf[i].right;
+    }
+    return energy/blocks;
+}
+
+static void fanFadeTest(void){
+    int saved=audio.fan;
+    audio.fan=0;
+    double silent=idleEnergy(20,4);
+    audio.fan=100;
+    double rising=idleEnergy(0,1);
+    double full=idleEnergy(4,8);
+    audio.fan=0;
+    double falling=idleEnergy(0,1);
+    double settled=idleEnergy(20,4);
+    audio.fan=50;
+    double middle=idleEnergy(4,8);
+    assert(!silent && !settled);
+    assert(middle>.08*full && middle<.6*full);
+    assert(rising>0 && rising<.8*full);
+    assert(falling>0 && falling<.9*full);
+    audio.fan=saved;
 }
 
 static int workloads(void){
@@ -48,6 +90,7 @@ static int workloads(void){
             assert(view.model==i && isfinite(view.energy));
             if(i<mainframe){
                 Drive *d=&audio.banks[slot].drive;
+                assert(view.position==d->position && view.position>=0 && view.position<=1);
                 if(d->burst) seen[i]|=1u<<d->task;
             }else if(i==cardReader){
                 assert(view.position>=0 && view.position<=1);
@@ -175,8 +218,8 @@ static void soloTest(void){
             bool hadJob=false;
             for(int b=0;b<170;b++){
                 render(buf);
-                if(solo || !linked)assert(!audio.scope.jobNumber && !audio.scope.jobRow);
-                if(audio.scope.jobRow)hadJob=true;
+                if(solo || !linked)assert(!audio.scope.jobNumber && !audio.scope.jobRows);
+                if(audio.scope.jobRows)hadJob=true;
             }
             assert(hadJob==(linked && !solo));
             assert(audio.linked==linked && audio.solo==solo);
@@ -197,8 +240,14 @@ static void soloTest(void){
     puts("Solo isolation, saved channel settings and linked or independent mix restoration OK");
 }
 
+static unsigned rowBit(int model){
+    return 1u<<slotForModel(model);
+}
+
 static void linkedTest(void){
     Stereo buf[frames];
+    int savedFan=audio.fan;
+    audio.fan=0;
     const int order[]={cardReader,relayComputer,mainframe,winchester,scsiDrive,tapeUnit,dotMatrix};
     for(int i=0;i<channels;i++){
         audio.strip[i].enabled=true;
@@ -206,97 +255,245 @@ static void linkedTest(void){
         audio.strip[i].frequency=100;
     }
     audio.playing=audio.linked=true;
-    int last=0,step=0;
-    unsigned heard=0;
+    int step=0;
+    unsigned last=0,heard=0;
     for(int i=0;i<1500;i++){
         render(buf);
-        int current=audio.scope.jobRow;
-        if(current)assert(audio.scope.jobModel==slotModel[current-1]);
+        unsigned current=audio.scope.jobRows;
+        assert(__builtin_popcount(current)<=1);
         if(last && current!=last)assert(!current && audio.jobs.pause>0);
         if(current && !last && audio.scope.jobNumber==1){
-            assert(step<channels && current==slotForModel(order[step])+1);
+            assert(step<channels && current==rowBit(order[step]));
             step++;
         }
         last=current;
         for(int j=0;j<channels;j++){
             Bank *bank=&audio.banks[j];
             int model=slotModel[j];
-            if(j+1!=current)assert(!workInProgress(bank,model));
-            if(current==j+1 && audio.scope.jobNumber==1){
+            if(!(current&(1u<<j)))assert(!workInProgress(bank,model));
+            else if(audio.scope.jobNumber==1){
+                assert(audio.scope.motion[j].model==model);
                 float meter=audio.scope.motion[j].energy;
-                if(meter>0)heard|=1u<<j;
+                if(meter>0 && audio.scope.peaks[j]>.001f)heard|=1u<<j;
             }
         }
     }
     assert(step==channels && heard==(1u<<channels)-1 && audio.scope.jobNumber>1);
     for(int i=0;i<channels;i++)audio.strip[i].activity=0;
-    for(int i=0;i<70;i++){
+    for(int i=0;i<150;i++){
         render(buf);
-        assert(!audio.scope.jobRow && !audio.jobs.pending);
-        for(int j=0;j<channels;j++)assert(!workInProgress(&audio.banks[j],slotModel[j]));
+        assert(!audio.scope.jobRows && !audio.jobs.pending);
+        for(int j=0;j<channels;j++){
+            assert(!workInProgress(&audio.banks[j],slotModel[j]));
+            if(i>=140)assert(audio.scope.peaks[j]==0);
+        }
     }
+    audio.fan=savedFan;
     int disk=slotForModel(winchester),scsi=slotForModel(scsiDrive);
     audio.strip[disk].activity=audio.strip[scsi].activity=100;
     unsigned seen=0;
     for(int i=0;i<400;i++){
         render(buf);
-        int row=audio.scope.jobRow;
-        if(row){
-            assert(row==disk+1 || row==scsi+1);
-            seen|=1u<<(row-1);
-            if(row==disk+1 && (seen&(1u<<scsi)))break;
+        unsigned rows=audio.scope.jobRows;
+        if(rows){
+            assert(rows==(1u<<disk) || rows==(1u<<scsi));
+            seen|=rows;
+            if(rows==(1u<<disk) && (seen&(1u<<scsi)))break;
         }
     }
-    assert(seen==((1u<<disk)|(1u<<scsi)) && audio.scope.jobRow==disk+1);
+    assert(seen==((1u<<disk)|(1u<<scsi)) && audio.scope.jobRows==(1u<<disk));
     audio.strip[disk].enabled=false;
     bool resumed=false;
     for(int i=0;i<150;i++){
         render(buf);
         assert(!workInProgress(&audio.banks[disk],winchester));
-        if(audio.scope.jobRow){
-            assert(audio.scope.jobRow==scsi+1 && audio.scope.jobModel==scsiDrive);
+        if(audio.scope.jobRows){
+            assert(audio.scope.jobRows==(1u<<scsi) && audio.scope.motion[scsi].model==scsiDrive);
             resumed=true;
         }
     }
     assert(resumed);
     audio.linked=false;
     render(buf);
-    assert(!audio.scope.jobRow && !audio.scope.jobNumber);
+    assert(!audio.scope.jobRows && !audio.scope.jobNumber);
     audio.playing=false;
     for(int i=0;i<20;i++)render(buf);
     assert(audio.quiet);
     puts("Seven-stage jobs, pauses, idle rows, live disable and unlinking OK");
 }
 
-static void frequencyTest(void){
+static void legacyCadenceTest(void){
+    const int starts[][channels+1]={{0,11,22,45,70,101,114,282},{0,5,10,20,31,45,51,122}};
+    Bank banks[channels]={0};
+    Input rows[channels];
+    for(int i=0;i<channels;i++){
+        banks[i].speed=1;
+        rows[i]=(Input){.model=slotModel[i],.load=.5f,.frequency=1};
+    }
+    for(int k=0;k<2;k++){
+        Jobs jobs={.rng=12345};
+        int step=0;
+        for(int block=0;block<=starts[k][channels];block++){
+            unsigned running=scheduleWork(&jobs,banks,rows,true,k?.5f:.25f);
+            if(!running)continue;
+            assert(step<=channels && block==starts[k][step]);
+            assert(running==rowBit(jobOrder[step%channels]));
+            step++;
+        }
+        assert(step==channels+1 && jobs.number==2);
+    }
+}
+
+static void frequencyTest(float intensity){
     const int rates[channels]={100,85,65,10,30,1,0};
     Bank banks[channels]={0};
+    int *remaining[channels];
     Input rows[channels];
     Jobs jobs={.rng=12345};
     for(int i=0;i<channels;i++){
+        int model=slotModel[i];
         banks[i].speed=1;
-        rows[i]=(Input){.model=slotModel[i],.load=.5f,.frequency=rates[i]*.01f};
+        rows[i]=(Input){.model=model,.load=.5f,.frequency=rates[i]*.01f};
+        if(model<mainframe)remaining[i]=&banks[i].drive.burst;
+        else if(model==cardReader)remaining[i]=&banks[i].reader.group;
+        else if(model==relayComputer)remaining[i]=&banks[i].relays.group;
+        else remaining[i]=&banks[i].machine.group;
     }
-    int hits[channels]={0},number=0;
+    int hits[channels]={0},pairs=0;
     for(int n=1;n<=1000;n++){
-        unsigned units=scheduleWork(&jobs,banks,rows,true,.5f);
-        assert(jobs.number==number%99+1 && units);
-        number=jobs.number;
-        while(jobs.pending || jobs.active){
-            assert(jobs.number==number);
-            jobs.pause=0;
-            unsigned next=scheduleWork(&jobs,banks,rows,true,.5f);
-            assert(!(units&next));
-            units|=next;
-        }
+        unsigned units=0,previous=0;
+        int blocks=0;
+        do{
+            unsigned running=scheduleWork(&jobs,banks,rows,true,intensity);
+            unsigned started=running&~previous;
+            blocks++;
+            assert(blocks<500 && jobs.number==(n-1)%99+1);
+            assert(__builtin_popcount(running)<=2 && __builtin_popcount(started)<=1);
+            assert(!(units&started));
+            if(started && running!=started)pairs++;
+            units|=started;
+            previous=running;
+            for(int i=0;i<channels;i++){
+                if(!(running&(1u<<i)))continue;
+                if(started&(1u<<i))*remaining[i]=24;
+                else --*remaining[i];
+            }
+        }while(jobs.pending || jobs.running);
         jobs.pause=0;
         for(int i=0;i<channels;i++){
             hits[i]+=!!(units&(1u<<i));
             assert(fabs(hits[i]-n*rates[i]*.01)<1.001);
         }
     }
-    assert(hits[0]==1000 && !hits[6]);
-    printf("Printer at 10%% joined %d of 1000 linked jobs. All seven workload shares OK\n",hits[3]);
+    assert(hits[0]==1000 && !hits[6] && (pairs>0)==(intensity>.5f));
+    printf("Intensity %.0f%%, printer at 10%% joined %d of 1000 jobs. All workload shares OK\n",100*intensity,hits[3]);
+}
+
+static void prepareJob(int intensity,unsigned seed,unsigned enabled){
+    memset(audio.banks,0,sizeof audio.banks);
+    audio.jobs=(Jobs){.rng=seed};
+    audio.playing=audio.linked=true;
+    audio.solo=0;
+    audio.intensity=intensity;
+    for(int i=0;i<channels;i++){
+        audio.banks[i].speed=1;
+        audio.strip[i].enabled=!!(enabled&(1u<<i));
+        audio.strip[i].frequency=100;
+        audio.strip[i].activity=85;
+    }
+}
+
+static unsigned renderBusy(void){
+    Stereo buf[frames];
+    render(buf);
+    unsigned busy=0;
+    for(int i=0;i<channels;i++)
+        if(workInProgress(&audio.banks[i],slotModel[i]))busy|=1u<<i;
+    if(audio.linked && !audio.solo){
+        assert(!(busy&~audio.scope.jobRows));
+        assert(__builtin_popcount(audio.scope.jobRows)<=2);
+    }else assert(!audio.scope.jobRows && !audio.scope.jobNumber);
+    return busy;
+}
+
+static int openingPairs(int intensity){
+    unsigned first=rowBit(cardReader),second=rowBit(relayComputer);
+    int pairs=0;
+    for(unsigned seed=1;seed<=100;seed++){
+        prepareJob(intensity,seed,first|second);
+        for(int b=0;b<24;b++){
+            unsigned busy=renderBusy();
+            assert(audio.scope.jobNumber==1 && busy==audio.scope.jobRows && (busy&first));
+            if(busy&second){
+                assert(b>=4);
+                assert(audio.scope.peaks[slotForModel(cardReader)]>0);
+                assert(audio.scope.peaks[slotForModel(relayComputer)]>0);
+                pairs++;
+                break;
+            }
+        }
+    }
+    return pairs;
+}
+
+static unsigned startPair(void){
+    prepareJob(50,12345,(1u<<channels)-1);
+    unsigned busy=renderBusy();
+    assert(busy==rowBit(cardReader));
+    audio.intensity=100;
+    for(int i=0;i<24 && __builtin_popcount(busy)<2;i++)busy=renderBusy();
+    assert(busy==(rowBit(cardReader)|rowBit(relayComputer)));
+    return busy;
+}
+
+static void overlapTest(void){
+    const int levels[]={25,50,51,75,100};
+    int previous=0,savedFan=audio.fan;
+    audio.fan=0;
+    audio.airflow=0;
+    for(int i=0;i<5;i++){
+        int pairs=openingPairs(levels[i]);
+        if(levels[i]<=50)assert(!pairs);
+        else assert(pairs>previous);
+        printf("%d%% intensity, %d of 100 jobs opened with overlapping sounds\n",levels[i],pairs);
+        previous=pairs;
+    }
+    unsigned pair=startPair();
+    audio.intensity=50;
+    renderBusy();
+    assert(audio.scope.jobRows==pair);
+    bool finished=false,resumed=false;
+    for(int b=0;b<200;b++){
+        renderBusy();
+        if(audio.scope.jobRows!=pair)finished=true;
+        if(finished)assert(__builtin_popcount(audio.scope.jobRows)<=1);
+        if(audio.scope.jobRows&~pair)resumed=true;
+    }
+    assert(resumed);
+    startPair();
+    audio.strip[slotForModel(cardReader)].enabled=false;
+    audio.strip[slotForModel(mainframe)].frequency=0;
+    renderBusy();
+    assert(audio.scope.jobRows==rowBit(relayComputer));
+    assert(!(audio.jobs.pending&rowBit(mainframe)));
+    startPair();
+    audio.solo=slotForModel(scsiDrive)+1;
+    unsigned solo=renderBusy();
+    assert(solo==rowBit(scsiDrive));
+    startPair();
+    audio.linked=false;
+    unsigned independent=renderBusy();
+    assert(__builtin_popcount(independent)>2);
+    startPair();
+    audio.intensity=0;
+    unsigned idle=renderBusy();
+    assert(!idle && !audio.scope.jobNumber && !audio.jobs.pending);
+    startPair();
+    audio.playing=false;
+    unsigned stopped=renderBusy();
+    assert(!stopped && !audio.scope.jobNumber && !audio.jobs.pending);
+    audio.fan=savedFan;
+    puts("Live intensity, eligibility, solo, independent mix and stop during a pair OK");
 }
 
 static void intensityTest(void){
@@ -326,14 +523,14 @@ static void intensityTest(void){
             assert(duration[k] && pause[k] && audio.banks[reader].reader.group);
             audio.strip[reader].frequency=0;
             render(buf);
-            assert(!audio.banks[reader].reader.group && !audio.scope.jobRow);
+            assert(!audio.banks[reader].reader.group && !audio.scope.jobRows);
             audio.strip[reader].frequency=100;
             render(buf);
             assert(audio.banks[reader].reader.group);
             audio.intensity=0;
             for(int b=0;b<120;b++){
                 render(buf);
-                assert(!audio.banks[reader].reader.group && !audio.scope.jobRow && !audio.jobs.pending);
+                assert(!audio.banks[reader].reader.group && !audio.scope.jobRows && !audio.jobs.pending);
                 assert(audio.scope.peaks[reader]>0);
             }
         }
@@ -342,7 +539,7 @@ static void intensityTest(void){
     audio.intensity=50;
     audio.playing=false;
     for(int i=0;i<20;i++)render(buf);
-    puts("Intensity changes burst length and pauses. Zero frequency and zero intensity leave idle motors audible");
+    puts("Intensity changes burst length and pauses. Fan remains audible when work stops");
 }
 
 static void printerTest(void){
@@ -390,7 +587,7 @@ static int transitionTest(bool stop){
     float position=disk->position;
     audio.linked=true;
     render(buf);
-    assert(audio.scope.jobRow==slotForModel(mainframe)+1);
+    assert(audio.scope.jobRows==rowBit(mainframe));
     bool extraSeek=disk->position!=position || disk->burst || disk->steps;
     Machine *tape=&audio.banks[slotForModel(tapeUnit)].machine;
     assert(!tape->stage && !tape->group);
@@ -421,6 +618,7 @@ int main(){
       }
       if(e<.001 || peak>=1) return 2;
       printf("%d %s rms %.4f peak %.4f treble %.5f\n",k,n?"busy":"idle",sqrt(e/(220*frames)),peak,sqrt(high/(220*frames)));
+      if(!n)fanFadeTest();
     }
  }
  audio.playing=false;
@@ -434,7 +632,10 @@ int main(){
  stereoTest();
  soloTest();
  linkedTest();
- frequencyTest();
+ legacyCadenceTest();
+ frequencyTest(.5f);
+ frequencyTest(1);
+ overlapTest();
  intensityTest();
  printerTest();
  int stopped=transitionTest(true);

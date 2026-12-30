@@ -27,7 +27,8 @@ typedef struct {
 typedef struct {
     float peaks[channels];
     Motion motion[channels];
-    int jobNumber, jobRow, jobModel;
+    int jobNumber;
+    unsigned jobRows;
 } Scope;
 
 typedef struct {
@@ -94,8 +95,10 @@ static Motion motion(Bank *bank,int model){
     }else if(model==relayComputer){
         state.contacts=bank->relays.contacts;
         state.energy=bank->relays.meter;
-    }else if(model<mainframe)state.energy=drive_meter(&bank->drive);
-    else{
+    }else if(model<mainframe){
+        state.position=bank->drive.position;
+        state.energy=drive_meter(&bank->drive);
+    }else{
         state.energy=machine_meter(&bank->machine);
         if(model==dotMatrix)state.position=printer_position(&bank->machine);
     }
@@ -150,6 +153,7 @@ static void render(Stereo *out) {
     memset(out,0,frames*sizeof(*out));
     for(int i=0;i<frames;i++){
         audio.airflow+=(fan-audio.airflow)*.001f;
+        if(audio.airflow<.000001f)audio.airflow=0;
         air[i]=audio.airflow;
     }
     bool busy=false;
@@ -181,8 +185,7 @@ static void render(Stereo *out) {
     }
     if(os_unfair_lock_trylock(&audio.lock)){
         audio.scope.jobNumber=audio.jobs.number;
-        audio.scope.jobRow=audio.jobs.active;
-        audio.scope.jobModel=audio.jobs.active || audio.jobs.pending?audio.jobs.model:-1;
+        audio.scope.jobRows=linked?running:0;
         memcpy(audio.scope.peaks,peaks,sizeof peaks);
         for(int i=0;i<channels;i++)audio.scope.motion[i]=motion(&audio.banks[i],rows[i].model);
         os_unfair_lock_unlock(&audio.lock);

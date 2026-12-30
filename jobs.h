@@ -8,9 +8,9 @@ typedef struct {
 typedef struct {
     uint32_t rng;
     unsigned pending, running;
-    int active, model, number;
+    int number;
     bool linked;
-    float pause, cooldown[channels], credit[channels];
+    float pause, stagger, cooldown[channels], credit[channels];
 } Jobs;
 
 static const int jobOrder[count]={cardReader,relayComputer,mainframe,winchester,scsiDrive,tapeUnit,dotMatrix};
@@ -41,18 +41,24 @@ static float jobGap(Jobs *jobs){
     return .65f+jobRandom(jobs)*1.7f;
 }
 
-static unsigned advanceJobs(Jobs *jobs,Bank *banks,const Input *rows,unsigned eligible,float elapsed,float duration){
+static unsigned advanceJobs(Jobs *jobs,Bank *banks,const Input *rows,unsigned eligible,
+                            float intensity,float elapsed,float duration){
     jobs->pending&=eligible;
-    if(jobs->active){
-        int i=jobs->active-1;
-        if((eligible&(1u<<i)) && workInProgress(&banks[i],jobs->model))return 1u<<i;
-        jobs->active=0;
-        jobs->pause=jobs->pending?.08f+jobRandom(jobs)*.20f:jobGap(jobs);
-        return 0;
+    if(jobs->running){
+        jobs->running&=eligible;
+        for(unsigned bits=jobs->running;bits;bits&=bits-1){
+            int i=__builtin_ctz(bits);
+            if(!workInProgress(&banks[i],slotModel[i]))jobs->running&=~(1u<<i);
+        }
+        if(!jobs->running){
+            jobs->pause=jobs->pending?.08f+jobRandom(jobs)*.20f:jobGap(jobs);
+            return 0;
+        }
+        if(!jobs->pending || intensity<=.5f || jobs->stagger<=0)return jobs->running;
+        if((jobs->stagger-=frames/48000.f)>0 || jobRandom(jobs)>=1.9f*(intensity-.5f))return jobs->running;
     }
     if(jobs->pause>0 && (jobs->pause-=elapsed)>0)return 0;
     if(!jobs->pending){
-        jobs->model=-1;
         jobs->number=jobs->number%99+1;
         for(int i=0;i<channels;i++){
             if(!(eligible&(1u<<i)))continue;
@@ -72,12 +78,14 @@ static unsigned advanceJobs(Jobs *jobs,Bank *banks,const Input *rows,unsigned el
         int model=jobOrder[k];
         int i=slotForModel(model);
         if(!(jobs->pending&(1u<<i)))continue;
-        if(!ready(&banks[i],model))return 0;
+        if(!ready(&banks[i],model))return jobs->running;
         beginWork(&banks[i],model,duration);
         jobs->pending&=~(1u<<i);
-        jobs->active=i+1;
-        jobs->model=model;
-        return 1u<<i;
+        jobs->stagger=0;
+        if(!jobs->running && jobs->pending)
+            jobs->stagger=intensity>.5f?.14f+.20f*jobRandom(jobs):.24f;
+        jobs->running|=1u<<i;
+        return jobs->running;
     }
     return 0;
 }
@@ -91,7 +99,7 @@ static unsigned scheduleWork(Jobs *jobs,Bank *banks,const Input *rows,bool linke
     if(!eligible || intensity<=0)return 0;
     float duration=.4f+intensity*(1.52f-.64f*intensity);
     float elapsed=(frames/48000.f)*exp2f((intensity-.5f)*5.f);
-    if(linked)return advanceJobs(jobs,banks,rows,eligible,elapsed,duration);
+    if(linked)return advanceJobs(jobs,banks,rows,eligible,intensity,elapsed,duration);
     for(int i=0;i<channels;i++){
         int model=rows[i].model;
         unsigned bit=1u<<i;

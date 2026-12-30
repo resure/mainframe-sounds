@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 
 #define R CGRectMake
+enum { screen=0x101117, white=0xf4f4f5, grille=0xa7a9be, blue=0x67adff, mint=0x27e6ad, coral=0xff586a };
 
 static NSColor *paint(unsigned rgb) {
     return [NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
@@ -39,62 +40,74 @@ static void dot(CGContextRef c,double x,double y,double radius) {
 }
 
 static void mainframe(CGContextRef c,int size) {
-    BOOL compact=size<96,detail=size>=192;
-    double left=compact?35:34,top=compact?33:32,width=compact?20:21,height=compact?42:43;
-    double third=left+2*width,controls=47,keys=61;
-    CGContextSetLineWidth(c,detail?1.8:compact?2:2.2);
+    const double left=33,width=22,third=left+2*width;
+    CGContextSetLineWidth(c,size>128?1.8:2);
+    for(int i=0;i<3;i++) panel(c,R(left+width*i,31,width,46));
+    [paint(grille) setStroke];
     for(int i=0;i<3;i++){
         double x=left+width*i;
-        panel(c,R(x,top,width,height));
-        trace(c,x+4,37,x+width-4,37);
-        trace(c,x+4,42,x+width-4,42);
+        trace(c,x+5,35,x+width-5,35);
+        trace(c,x+5,41,x+width-5,41);
     }
-    trace(c,third+5,53,third+5,60);
-    trace(c,third+6,65,third+width-5,65);
-    trace(c,third+6,70,third+width-5,70);
-    panel(c,R(left-3,controls,2*width+3,keys-controls));
-    panel(c,R(left-5,keys,2*width+7,7));
-    CGContextSetFillColorWithColor(c,paint(0x97ffbf).CGColor);
+    trace(c,third+6,65,third+width-6,65);
+    trace(c,third+6,71,third+width-6,71);
+    [paint(white) setStroke];
+    trace(c,third+6,50,third+6,57);
+    panel(c,R(left-4,45,2*width+4,16));
+    panel(c,R(left-6,61,2*width+8,8));
     for(int i=0;i<4;i++)for(int j=0;j<2;j++){
-        CGContextSetAlpha(c,(i+j*2)%4==1?.48:1);
-        CGContextFillRect(c,R(left+1+i*5,controls+3+j*5,3,3));
+        [paint((i+j*2)%4==1?0x32685d:mint) setFill];
+        CGContextFillRect(c,R(left+1+i*6,48+j*6,4,4));
     }
-    CGContextSetAlpha(c,1);
-    dot(c,third-13,54,2.75);
-    dot(c,third-5.5,54,2.2);
-    CGContextSetLineWidth(c,detail?1.4:1.72);
-    if(compact) trace(c,left+1,64.5,third-5,64.5);
+    [paint(blue) setFill];
+    dot(c,third-14,53,3.4);
+    [paint(coral) setFill];
+    dot(c,third-5.5,53,3.4);
+    if(size>=128){
+        [paint(screen) setStroke];
+        CGContextSetLineWidth(c,1.1);
+        trace(c,third-14,53,third-16.4,50.6);
+        trace(c,third-5.5,53,third-3.8,50.0);
+        [paint(white) setStroke];
+    }
+    [paint(white) setFill];
+    CGContextSetLineWidth(c,size>128?1.6:2);
+    if(size==64)trace(c,left,65,third-5,65);
     else{
-        for(int i=0;i<5;i++) CGContextFillRect(c,R(left+i*5,63.5,3,2));
-        trace(c,third-13,64.5,third-4,64.5);
-        if(detail) trace(c,third+4,47,third+width-4,47);
+        for(int i=0;i<5;i++) CGContextFillRect(c,R(left+i*5,64,3,2));
+        trace(c,third-14,65,third-5,65);
     }
 }
 
 static void smallMainframe(CGContextRef c,int size) {
-    CGContextScaleCTM(c,4,4);
+    CGContextScaleCTM(c,128./size,128./size);
+    CGContextSetLineWidth(c,1);
     if(size==16){
-        CGContextSetLineWidth(c,2);
-        panel(c,R(9,9,14,8));
-        trace(c,17,9,17,17);
-        trace(c,7,13,13,13);
-        trace(c,7,17,9,17);
-        CGContextSetFillColorWithColor(c,paint(0x97ffbf).CGColor);
-        CGContextFillRect(c,R(20,12,2,2));
+        panel(c,R(4.5,4.5,7,4));
+        trace(c,6.5,4.5,6.5,6.5);
+        trace(c,9.5,4.5,9.5,8.5);
+        panel(c,R(3.5,6.5,6,2));
+        [paint(mint) setFill];
+        CGContextFillRect(c,R(4,7,1,1));
+        [paint(blue) setFill];
+        CGContextFillRect(c,R(6,7,1,1));
+        [paint(coral) setFill];
+        CGContextFillRect(c,R(8,7,1,1));
         return;
     }
-    CGContextSetLineWidth(c,1);
-    for(int i=0;i<3;i++){
-        double x=8.5+5*i;
-        panel(c,R(x,8.5,5,10));
-        trace(c,x+1.5,10.5,x+3.5,10.5);
-    }
-    panel(c,R(7.5,12.5,11,4));
+    for(int i=0;i<3;i++) panel(c,R(8.5+5*i,8.5,5,10));
+    [paint(grille) setStroke];
+    for(int i=0;i<3;i++) trace(c,10.5+5*i,10.5,11.5+5*i,10.5);
+    [paint(white) setStroke];
+    panel(c,R(6.5,12.5,12,4));
     trace(c,6.5,16.5,19.5,16.5);
-    trace(c,20.5,14.5,20.5,16.5);
-    CGContextSetFillColorWithColor(c,paint(0x97ffbf).CGColor);
-    CGContextFillRect(c,R(9,14,4,1));
-    dot(c,16,14.5,.86);
+    trace(c,20.5,13.5,20.5,14.5);
+    [paint(mint) setFill];
+    CGContextFillRect(c,R(8,14,3,1));
+    [paint(blue) setFill];
+    dot(c,13,14.5,1.17);
+    [paint(coral) setFill];
+    dot(c,16,14.5,1.17);
 }
 
 static NSData *icon(int size) {
@@ -113,25 +126,25 @@ static NSData *icon(int size) {
     plate(R(9,9,110,108),24,0xfffef3,0xe4e0d4);
     plate(R(10,11,108,105),23,0xf8f5e9,0xcecabe);
     plate(R(16,17,96,74),14,0x9b988b,0xfffef3);
-    plate(R(16,17,96,72),14,0x151716,0x424640);
-    plate(R(19,20,90,66),11,0x040e0b,0x172720);
-    plate(R(20,22,88,63),10,0x081d18,0x153a2a);
+    plate(R(16,17,96,72),14,0x151618,0x424446);
+    plate(R(19,20,90,66),11,0x030407,0x101217);
+    plate(R(20,22,88,63),10,0x0d0d13,0x1a1b25);
     CGContextSaveGState(c);
-    CGContextSetStrokeColorWithColor(c,paint(0x97ffbf).CGColor);
-    CGContextSetFillColorWithColor(c,paint(0x0c291f).CGColor);
+    [paint(white) setStroke];
+    [paint(screen) setFill];
     CGContextSetLineCap(c,kCGLineCapRound);
     CGContextSetLineJoin(c,kCGLineJoinRound);
-    if(size>=64) CGContextSetShadowWithColor(c,CGSizeZero,size*.024,paint(0x2a905c).CGColor);
-    CGContextBeginTransparencyLayer(c,NULL);
     if(size>=64) mainframe(c,size);
     else smallMainframe(c,size);
-    CGContextEndTransparencyLayer(c);
     CGContextRestoreGState(c);
     int vents=size>32?8:size==16?3:6;
     for(int i=0;i<vents;i++){
         double x=24+i*48./vents,w=(size>32?27.:24.)/vents;
-        plate(R(x,97,w,13),w/2,0x77776f,0xfffaee);
-        plate(R(x,96,w,13),w/2,0x121413,0x393b37);
+        if(size<64)plate(R(x,96,w,size==16?16:12),0,0x121413,0x393b37);
+        else{
+            plate(R(x,97,w,13),w/2,0x77776f,0xfffaee);
+            plate(R(x,96,w,13),w/2,0x121413,0x393b37);
+        }
     }
     plate(R(79,95,26,17),4,0xfff9ea,0xfff9ea);
     plate(R(79,94,26,17),4,0x262220,0x2f261e);

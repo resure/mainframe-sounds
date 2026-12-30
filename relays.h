@@ -85,7 +85,7 @@ static inline float relay_sample(RelayComputer *r, float activity, float speed, 
     } else if (--r->remaining <= 0) relay_event(r, activity);
     r->meter = r->meter > .0001f ? .9995f * r->meter : 0;
     float hum = machine_turn(&r->mains, 60.f);
-    float sound = .0042f * machine_sine(hum) + (.002f + .0014f * airflow) * machine_sine(2 * hum);
+    float sound = .003f * airflow * (machine_sine(hum) + machine_sine(2 * hum));
     if (!r->ringing) return sound * speed;
     --r->ringing;
     float impact = 0;
