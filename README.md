@@ -13,7 +13,7 @@ Press **Start** or **Space**. **Job Path** shows all seven cabinets. Each switch
 The units share jobs by default. A bright line below the cabinets connects the active unit to the processor in the center. A job might start with a stack of cards, pass through the relays and processor, seek on a disk and finish with a printout. To let the units work independently, uncheck **Mixer → Link Jobs** in the menu bar or press **L**.
 
 - **Intensity** sets the pace of the whole room. Turn it up for shorter pauses and longer bursts. At zero, only the idle machinery runs. Linked jobs use one unit at a time through 50%. Above 50%, two units can work together. For example, a SCSI transfer can start during a Winchester seek. Higher settings make these overlaps more frequent. Both operations appear on Job Path.
-- **Fan** controls the soft airflow and idle motor hum together. At zero, you hear the work itself, with quiet gaps between jobs.
+- **Fan** adds soft airflow with a gentle, rain-like patter. The lower end of the slider gives you fine control over quiet backgrounds. At zero, you hear only the machinery at work, with quiet gaps between jobs.
 - **Master** sets the output level. The up and down arrow keys also adjust it.
 
 ## Inspect a component

@@ -7,6 +7,7 @@
 #include "cards.h"
 #include "relays.h"
 #include "controls.h"
+#include "fan.h"
 
 enum { winchester, scsiDrive, mainframe, tapeUnit, dotMatrix, cardReader, relayComputer, count };
 enum { frames = 1024, channels = count };
@@ -44,6 +45,7 @@ typedef struct {
         CardReader reader;
         RelayComputer relays;
     };
+    Fan fan;
     float gain, speed, level, activity, pan;
 } Bank;
 
@@ -74,15 +76,11 @@ static void seedBanks(void){
         Bank *bank=&audio.banks[i];
         int model=slotModel[i];
         uint32_t seed=arc4random()|1u;
+        bank->fan.rng=seed*0x9e3779b9u;
         if(model==cardReader)bank->reader.rng=seed;
         else if(model==relayComputer)bank->relays.rng=seed;
-        else if(model<mainframe){
-            bank->drive.rng=seed;
-            bank->drive.spindle=seed/4294967296.f;
-        }else{
-            bank->machine.rng=seed;
-            bank->machine.fan=seed/4294967296.f;
-        }
+        else if(model<mainframe)bank->drive.rng=seed;
+        else bank->machine.rng=seed;
     }
 }
 
@@ -106,11 +104,13 @@ static Motion motion(Bank *bank,int model){
 }
 
 static float sourceSample(Bank *bank,int model,float activity,float air){
-    float speed=bank->speed;
-    if(model==cardReader)return card_sample(&bank->reader,activity,speed,air);
-    if(model==relayComputer)return relay_sample(&bank->relays,activity,speed,air);
-    if(model<mainframe)return drive_sample(&bank->drive,model,activity,speed,air);
-    return machine_sample(&bank->machine,model,activity,speed,air);
+    static const float ventilation[count]={.80f,.80f,1.f,.64f,.35f,.11f,.08f};
+    float speed=bank->speed,work;
+    if(model==cardReader)work=card_sample(&bank->reader,activity,speed);
+    else if(model==relayComputer)work=relay_sample(&bank->relays,activity,speed);
+    else if(model<mainframe)work=drive_sample(&bank->drive,model,activity,speed);
+    else work=machine_sample(&bank->machine,model,activity,speed);
+    return air>0?work+air*speed*ventilation[model]*fan_sample(&bank->fan):work;
 }
 
 static bool mixBank(int row,Input input,bool working,const float *air,Stereo *out,float *peak){
@@ -149,6 +149,7 @@ static void render(Stereo *out) {
     int solo=audio.solo;
     bool on=audio.playing,linked=audio.linked && !solo;
     float volume=audio.volume*.01f, fan=audio.fan*.01f;
+    fan*=.11f+.32f*fan;
     float air[frames], peaks[channels]={0};
     memset(out,0,frames*sizeof(*out));
     for(int i=0;i<frames;i++){

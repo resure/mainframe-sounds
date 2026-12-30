@@ -10,9 +10,9 @@ enum DriveTask { RandomSeek, TrackRead, Sweep, Retry };
 
 typedef struct Drive {
     uint32_t rng;
-    float spindle, flutter, air, hiss, rumble, strike, scrape, meter;
+    float strike, scrape, meter;
     enum DriveTask task;
-    float force, position, tone, drift;
+    float force, position, tone;
     int cadence, interval;
     int delay, burst, steps, direction;
     float duration;
@@ -81,28 +81,8 @@ static inline float drive_seek(Drive *d, int scsi, float activity) {
     return hit * d->direction;
 }
 
-static inline float drive_sample(Drive *d, int model, float activity, float speed, float airflow) {
-    const float tau = 6.28318530718f;
+static inline float drive_sample(Drive *d, int model, float activity, float speed) {
     float noise = 2 * drive_random(d) - 1;
-    d->rumble += .016f * (noise - d->rumble);
-    d->air += .135f * (noise - d->air);
-    d->hiss += .56f * (noise - d->hiss);
-    d->drift += .000016f * (noise - d->drift);
-    d->flutter += (.71f + 28.f * d->drift) / 48000;
-    if (d->flutter >= 1) d->flutter -= 1;
-    d->spindle += speed * (model ? 120 : 60) / 48000 *
-                  (1 + .00068f * sinf(tau * d->flutter) + .003f * d->rumble);
-    if (d->spindle >= 1) d->spindle -= 1;
-    float angle = tau * d->spindle;
-    float rotor = sinf(angle);
-    float hum = .041f * rotor + .034f * sinf(2 * angle + .4f)
-              + .026f * sinf(3 * angle) + .016f * sinf(6 * angle);
-    float bearing = (.019f + 2.2f * d->drift) * sinf(12 * angle + .3f * rotor)
-                  + .012f * sinf((model ? 24 : 34) * angle);
-    float wash = .35f * d->rumble + .15f * d->air + .04f * d->hiss;
-    const float motorLevel = .30f;
-    float motor = speed * airflow * (motorLevel * hum + (wash + motorLevel * .65f * bearing) * (.93f + .07f * rotor));
-
     float impulse = 0;
     if (activity <= 0 || speed <= .96f) d->burst = d->steps = d->delay = 0;
     else if (d->delay <= 0) impulse = drive_seek(d, model, activity);
@@ -120,7 +100,7 @@ static inline float drive_sample(Drive *d, int model, float activity, float spee
          {.97056014f,.21028585f,.085f}, {.89762246f,.41238578f,.12f},
          {.71743946f,.66668589f,.087f}}
     };
-    float sound = motor + (.18f * d->strike + .04f * d->scrape) * noise;
+    float sound = (.18f * d->strike + .04f * d->scrape) * noise;
     for (int i = 0; i < 5; ++i) {
         DriveMode *m = &d->modes[i];
         const float *c = modes[model][i];
@@ -130,6 +110,6 @@ static inline float drive_sample(Drive *d, int model, float activity, float spee
         m->y = c[1] * x + c[0] * m->y;
         sound += m->y;
     }
-    if (!airflow && d->meter < .000001f) return 0;
+    if (d->meter < .000001f) return 0;
     return 1.11f * sound / (1 + 1.3f * sound * sound);
 }

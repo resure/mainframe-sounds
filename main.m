@@ -741,7 +741,7 @@ static NSImage *raster(NSSize size,void (^paint)(CGContextRef)){
     if(audio.solo)[self addToolTipRect:endSoloKey() owner:inspected<0?@"Restore the full mix (Esc).":@"Restore the full mix." userData:NULL];
     [self addToolTipRect:mixerKey() owner:advanced?(returnToCompact?@"Return to compact mode (M).":@"Return to the mainframe display (M)."):@"Adjust frequency, activity, volume and stereo position for each unit (M)." userData:NULL];
     [self addToolTipRect:NSInsetRect(track(intensityControl),-15,-21) owner:@"Raise intensity for longer bursts and shorter pauses. Above 50%, two linked units can work at once." userData:NULL];
-    [self addToolTipRect:NSInsetRect(track(fanControl),-15,-21) owner:@"Adjust airflow and motor hum together. Set Fan to zero for quiet gaps between jobs." userData:NULL];
+    [self addToolTipRect:NSInsetRect(track(fanControl),-15,-21) owner:@"Adjust the soft, rain-like airflow. Set Fan to zero for quiet gaps between jobs." userData:NULL];
     if(inspected>=0){
         [self addToolTipRect:cutawayBack() owner:@"Return to the job path (Esc)." userData:NULL];
         NSString *tips[]={@"Drag to change how often this unit works. Hold Shift for fine adjustment.",

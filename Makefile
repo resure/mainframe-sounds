@@ -2,7 +2,7 @@ APP = Mainframe Sounds.app
 BIN = $(APP)/Contents/MacOS/MainframeSounds
 MIN_OS := $(shell /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" Info.plist)
 FLAGS = -mmacosx-version-min=$(MIN_OS) -Os -fobjc-arc -Wall -Wextra -Wno-unused-parameter -framework Cocoa -framework AudioToolbox -fno-modules
-SOURCES = main.m engine.h jobs.h controls.h drives.h machines.h cards.h relays.h art.h cabinets.h cutaway.h cutaway_art.h unit_keys.h Info.plist Makefile
+SOURCES = main.m engine.h jobs.h controls.h fan.h drives.h machines.h cards.h relays.h art.h cabinets.h cutaway.h cutaway_art.h unit_keys.h Info.plist Makefile
 
 .PHONY: all run
 all: Mainframe\ Sounds.app/Contents/MacOS/MainframeSounds

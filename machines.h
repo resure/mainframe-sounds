@@ -7,8 +7,8 @@
 typedef struct Machine {
     uint32_t rng;
     int remaining, stage, group, direction, ringing, cadence, column, columns, blanks;
-    float load, speed, flutter, motor, blade, fan, mains, roller, capstan, pin;
-    float air, draft, bass, edge, body[2], shell[2], contact[2];
+    float load, speed, flutter, motor, mains, roller, capstan, pin;
+    float air, draft, edge, body[2], shell[2], contact[2];
     float hit, meter, drive, tone, response;
     int lineSamples;
     float duration;
@@ -143,23 +143,12 @@ static inline void machine_event(Machine *m, int model, float activity) {
     }
 }
 
-static inline float machine_sample(Machine *m, int model, float activity, float speed, float airflow) {
+static inline float machine_sample(Machine *m, int model, float activity, float speed) {
     if (!m->rng) m->rng = (uint32_t)model;
     float noise = 2.f * machine_rand(m) - 1.f;
     m->air += .24f * (noise - m->air);
     m->draft += .059f * (m->air - m->draft);
-    m->bass += .011f * (m->draft - m->bass);
     m->flutter += .00052f * (noise - m->flutter);
-    float fan = machine_turn(&m->fan, 28.8f * speed);
-    float blade = machine_turn(&m->blade, speed * (198.7f + 5.f * m->flutter));
-    float mains = machine_turn(&m->mains, 60.f);
-    float power = .023f * machine_sine(mains * 2.f) + .009f * machine_sine(mains * 4.f + .21f);
-    float wind = .68f * (m->draft - m->bass) + .14f * (m->air - m->draft);
-    wind *= 1.f + .13f * machine_sine(fan);
-    float blades = .029f * machine_sine(blade) + .021f * machine_sine(7.f * fan);
-    float humLevel = model == 2 ? .36f : 1.f;
-    float sound = airflow * (humLevel * power + (wind + humLevel * blades) * speed);
-    if (model != 2) sound *= model == 3 ? .69f : .32f;
     if (activity <= .001f || speed <= .78f) {
         m->load = 0;
         m->stage = m->remaining = m->group = 0;
@@ -172,9 +161,10 @@ static inline float machine_sample(Machine *m, int model, float activity, float 
     m->meter = m->meter > .0001f ? .99956f * m->meter : 0;
     m->speed += (model == 2 ? .00011f : model == 3 ? m->response : .00091f) * (m->load - m->speed);
     if (m->speed < .00001f) m->speed = 0;
-    float v = m->speed;
+    float v = m->speed, sound = 0;
     if (model == 2) {
-        sound += v * (.021f * machine_sine(mains * 3) + .013f * machine_sine(mains * 10));
+        float mains = machine_turn(&m->mains, 60.f);
+        sound = v * (.021f * machine_sine(mains * 3) + .013f * machine_sine(mains * 10));
     } else if (model == 3) {
         float reel = machine_turn(&m->roller, (m->direction < 0 ? 12.8f : 15.3f) * v);
         float whirr = 1.f + .013f * machine_sine(reel) + .18f * m->flutter;

@@ -13,7 +13,7 @@ typedef struct {
 typedef struct {
     uint32_t rng, contacts, pending;
     int group, remaining, cadence, circuit, bit, voice, ringing;
-    float meter, mains, mount[2], tray[2], grit, edge, duration;
+    float meter, mount[2], tray[2], grit, edge, duration;
     RelayStrike strikes[4];
 } RelayComputer;
 
@@ -78,17 +78,15 @@ static inline void relay_event(RelayComputer *r, float activity) {
     }
 }
 
-static inline float relay_sample(RelayComputer *r, float activity, float speed, float airflow) {
+static inline float relay_sample(RelayComputer *r, float activity, float speed) {
     if (activity <= .001f || speed <= .78f) {
         r->group = r->remaining = 0;
         r->contacts = r->pending = 0;
     } else if (--r->remaining <= 0) relay_event(r, activity);
     r->meter = r->meter > .0001f ? .9995f * r->meter : 0;
-    float hum = machine_turn(&r->mains, 60.f);
-    float sound = .003f * airflow * (machine_sine(hum) + machine_sine(2 * hum));
-    if (!r->ringing) return sound * speed;
+    if (!r->ringing) return 0;
     --r->ringing;
-    float impact = 0;
+    float impact = 0, sound = 0;
     for (int i = 0; i < 4; i++) {
         RelayStrike *s = &r->strikes[i];
         if (s->delay && !--s->delay) s->force = s->bounce;

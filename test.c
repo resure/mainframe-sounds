@@ -22,8 +22,9 @@ static void backgroundTest(void){
             float silent=sourceSample(&idle,model,0,0);
             float action=sourceSample(&busy,model,.85f,0);
             float wash=sourceSample(&fan,model,0,1);
-            sourceSample(&both,model,.85f,1);
+            float mix=sourceSample(&both,model,.85f,1);
             assert(silent==0);
+            assert(fabsf(mix-action-wash)<.000001f);
             work+=action*action;
             air+=wash*wash;
             low+=lowPass*(wash-low);
@@ -56,20 +57,47 @@ static double idleEnergy(int warmup,int blocks){
     return energy/blocks;
 }
 
+static void fanLevelTest(void){
+    int fan=audio.fan,intensity=audio.intensity;
+    audio.intensity=0;
+    audio.playing=true;
+    for(int i=0;i<channels;i++)audio.banks[i].fan.rng=(i+1u)*0x23572d47u;
+    const int levels[]={5,18,50,100,0};
+    double rms[5];
+    for(int i=0;i<5;i++){
+        audio.fan=levels[i];
+        rms[i]=sqrt(idleEnergy(i?20:180,48)/(2*frames));
+    }
+    assert(rms[0]>.0001 && rms[0]<.0004);
+    assert(rms[1]>.0007 && rms[1]<.0016);
+    assert(rms[2]>.003 && rms[2]<.007);
+    assert(rms[3]>.012 && rms[3]<.022);
+    assert(rms[4]==0);
+    audio.playing=false;
+    idleEnergy(20,1);
+    audio.fan=fan;
+    audio.intensity=intensity;
+    puts("Quiet Fan range, full-room level and fade to silence OK");
+}
+
 static void fanFadeTest(void){
     int saved=audio.fan;
+    int row=audio.solo-1;
+    assert(row>=0 && row<channels);
     audio.fan=0;
     double silent=idleEnergy(20,4);
+    Fan start=audio.banks[row].fan;
     audio.fan=100;
     double rising=idleEnergy(0,1);
     double full=idleEnergy(4,8);
     audio.fan=0;
     double falling=idleEnergy(0,1);
     double settled=idleEnergy(20,4);
+    audio.banks[row].fan=start;
     audio.fan=50;
-    double middle=idleEnergy(4,8);
+    double middle=idleEnergy(5,8);
     assert(!silent && !settled);
-    assert(middle>.08*full && middle<.6*full);
+    assert(middle>.09*full && middle<.11*full);
     assert(rising>0 && rising<.8*full);
     assert(falling>0 && falling<.9*full);
     audio.fan=saved;
@@ -160,6 +188,8 @@ static int mixerTest(void){
 
 static void stereoTest(void){
     Stereo buf[frames];
+    int savedFan=audio.fan;
+    audio.fan=50;
     audio.playing=true;
     int cpu=slotForModel(mainframe);
     for(int i=0;i<channels;i++)audio.strip[i].enabled=i==cpu;
@@ -198,6 +228,7 @@ static void stereoTest(void){
     audio.playing=false;
     for(int i=0;i<20;i++)render(buf);
     assert(audio.quiet);
+    audio.fan=savedFan;
     puts("Stereo center, intermediate balance and independent drive outputs OK");
 }
 
@@ -603,6 +634,7 @@ int main(){
  Stereo buf[frames];
  assert(audio.linked && !audio.solo && !audio.playing);
  backgroundTest();
+ fanLevelTest();
  for(int k=0;k<count;k++){
     for(int n=0;n<=1;n++){
       audition(k,n*80);

@@ -45,7 +45,7 @@ static inline void card_advance(CardReader *c, float activity, float *knock, flo
     }
 }
 
-static inline float card_sample(CardReader *c, float activity, float speed, float airflow) {
+static inline float card_sample(CardReader *c, float activity, float speed) {
     float noise = 2.f * card_random(c) - 1.f;
     float knock = 0, flick = 0, drag = 0;
     if (activity <= .001f || speed <= .78f) {
@@ -81,12 +81,11 @@ static inline float card_sample(CardReader *c, float activity, float speed, floa
     c->brush += .14f * (noise - c->brush);
     c->edge += .47f * (noise - c->edge);
     float motor = machine_turn(&c->motor, speed * (58.6f + 1.6f * c->drive + 2.4f * c->rumble));
-    float sound = airflow * (.005f * (machine_sine(motor * 2) + machine_sine(motor)) + .013f * (c->rumble + c->brush));
     if (!c->group && c->drive < .0001f) {
         c->drive = 0;
-        return sound * speed;
+        return 0;
     }
-    sound += c->drive * (.014f * machine_sine(motor * 3) + .008f * machine_sine(motor * 6) + .08f * c->rumble);
+    float sound = c->drive * (.014f * machine_sine(motor * 3) + .008f * machine_sine(motor * 6) + .08f * c->rumble);
     c->flutter = c->flutter > .00001f || drag ? c->flutter + .017f * (drag - c->flutter) : 0;
     c->slap = fmaxf(c->slap > .00001f ? .9966f * c->slap : 0, fabsf(flick));
     c->bite = c->bite > .00001f ? .987f * c->bite : 0;
