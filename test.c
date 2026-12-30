@@ -353,6 +353,40 @@ static void linkedTest(void){
     puts("Seven-stage jobs, pauses, idle rows, live disable and unlinking OK");
 }
 
+static void defaultPacingTest(void){
+    Stereo buf[frames];
+    int starts[channels]={0},blocks[channels]={0},total=0;
+    audio.playing=true;
+    audio.jobs.rng=12345;
+    unsigned previous=0;
+    for(int b=0;b<120*48000/frames;b++){
+        render(buf);
+        unsigned running=audio.scope.jobRows;
+        if(running){
+            int i=__builtin_ctz(running);
+            blocks[i]++;
+            if(!previous){
+                starts[i]++;
+                total++;
+            }
+        }
+        previous=running;
+    }
+    assert(total>=70 && total<=106);
+    for(int model=winchester;model<=mainframe;model++){
+        int i=slotForModel(model);
+        assert(starts[i]>0);
+        float seconds=blocks[i]*frames/(48000.f*starts[i]);
+        if(model==mainframe)assert(seconds>1.1f);
+        else assert(seconds>(model==scsiDrive?.30f:.45f));
+    }
+    printf("Default linked mix: %.1f starts per minute\n",total*.5);
+    audio.playing=false;
+    for(int b=0;b<20;b++)render(buf);
+    memset(audio.banks,0,sizeof audio.banks);
+    audio.jobs=(Jobs){0};
+}
+
 static void legacyCadenceTest(void){
     const int starts[][channels+1]={{0,11,22,45,70,101,114,282},{0,5,10,20,31,45,51,122}};
     Bank banks[channels]={0};
@@ -633,6 +667,7 @@ static int transitionTest(bool stop){
 int main(){
  Stereo buf[frames];
  assert(audio.linked && !audio.solo && !audio.playing);
+ defaultPacingTest();
  backgroundTest();
  fanLevelTest();
  for(int k=0;k<count;k++){

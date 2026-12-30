@@ -60,7 +60,7 @@ static inline void machine_event(Machine *m, int model, float activity) {
     if (model == 2) {
         if (!m->group) {
             m->stage = (int)(4 * random);
-            int intervals = (int)((3 + 12 * activity) * machine_rand(m));
+            int intervals = 10 + (int)((3 + 24 * activity) * machine_rand(m));
             m->group = 1 + workload_length(intervals, m->duration, 0);
             m->cadence = 820 + (int)(machine_rand(m) * 4300);
             m->tone = .45f + .34f * m->stage;

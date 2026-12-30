@@ -35,7 +35,7 @@ static inline float drive_seek(Drive *d, int scsi, float activity) {
             float choice = drive_random(d);
             d->task = choice < .43f ? RandomSeek : choice < .74f ? TrackRead :
                       choice < .91f ? Sweep : Retry;
-            int intervals = 1 + (int)((3 + activity * (scsi ? 19 : 7)) * drive_random(d));
+            int intervals = (scsi ? 10 : 3) + (int)((3 + activity * (scsi ? 19 : 7)) * drive_random(d));
             d->cadence = (scsi ? 400 : 800) * (1 + (int)(drive_random(d) * 5));
             if (d->task == Retry) intervals = 1 + (int)(4 * drive_random(d));
             d->burst = 1 + workload_length(intervals, d->duration, 0);

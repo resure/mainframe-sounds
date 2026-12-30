@@ -97,7 +97,7 @@ static unsigned scheduleWork(Jobs *jobs,Bank *banks,const Input *rows,bool linke
     }
     if(!eligible || intensity<=0 || linked!=jobs->linked)*jobs=(Jobs){.rng=jobs->rng,.linked=linked};
     if(!eligible || intensity<=0)return 0;
-    float duration=.4f+intensity*(1.52f-.64f*intensity);
+    float duration=1.25f*(.4f+intensity*(1.52f-.64f*intensity));
     float elapsed=(frames/48000.f)*exp2f((intensity-.5f)*5.f);
     if(linked)return advanceJobs(jobs,banks,rows,eligible,intensity,elapsed,duration);
     for(int i=0;i<channels;i++){
