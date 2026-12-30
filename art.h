@@ -1,16 +1,39 @@
 #pragma once
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+static bool amber;
+static const struct {
+    unsigned bright, text, muted, glow, outline, mutedOutline, wire, mutedWire;
+    unsigned top, bottom, grid, rule, field, meter;
+    CGFloat pen[3][3], fill[3];
+} phosphors[] = {
+    {
+        .bright=0x9affc4, .text=0x68c995, .muted=0x558772, .glow=0x46f9a2,
+        .outline=0x3f926d, .mutedOutline=0x325844, .wire=0x357e60, .mutedWire=0x204537,
+        .top=0x081d18, .bottom=0x103126, .grid=0x193b30, .rule=0x37674e,
+        .field=0x0c251d, .meter=0x284639,
+        .pen={{.13,.38,.28},{.224,.584,.42},{.53,1,.74}}, .fill={.043,.129,.106}
+    },
+    {
+        .bright=0xffda82, .text=0xf6ad46, .muted=0x9d784b, .glow=0xff980d,
+        .outline=0xb47329, .mutedOutline=0x67481f, .wire=0xa56725, .mutedWire=0x513716,
+        .top=0x1e1308, .bottom=0x35220c, .grid=0x412e16, .rule=0x845923,
+        .field=0x291a09, .meter=0x553914,
+        .pen={{.46,.284,.09},{.74,.455,.13},{1,.785,.369}}, .fill={.144,.086,.029}
+    }
+};
+#define phosphor (phosphors[amber])
 
 typedef struct {
     double x, y, a, b, d, e;
 } ArtView;
 
 static void artPen(CGContextRef c, int light) {
-    static const CGFloat colors[][4] = {
-        { .13,.38,.28,1 }, { .224,.584,.42,1 }, { .53,1,.74,1 }
-    };
-    CGContextSetRGBStrokeColor(c, colors[light][0],colors[light][1],colors[light][2],1);
+    const CGFloat *pen=phosphor.pen[light];
+    CGContextSetRGBStrokeColor(c,pen[0],pen[1],pen[2],1);
     CGContextSetLineWidth(c, light == 2 ? 1.25 : .95);
 }
 
@@ -263,13 +286,159 @@ static void artPrinter(CGContextRef c,float position,float energy) {
     CGContextRestoreGState(c);
 }
 
-static void drawMachine(CGContextRef c,int model,float phase,float energy) {
+static void artCard(CGContextRef c,ArtView v,double x,double z,int light) {
+    artFace(c,v,x,8,z,0);
+    CGPoint corners[]={{0,6},{6,0},{73,0},{73,36},{0,36}};
+    artPen(c,light);
+    CGContextAddLines(c,corners,5);
+    CGContextClosePath(c);
+    CGContextDrawPath(c,kCGPathFillStroke);
+    artLine(c,7,5,67,5,1);
+    for(int i=0;i<23;i++){
+        int a=4+i*3,y=9+5*((i*i+7*i/3)%5);
+        artLine(c,a,y,a,y+2.5,light);
+        if(i%4==1) artLine(c,a,9,a,11.5,1);
+    }
+    CGContextRestoreGState(c);
+}
+
+static void artReader(CGContextRef c,float position,float energy) {
+    ArtView v={45,55,.965,.19,-.56,.59};
+    artBox(c,v,4,4,36,172,61,5);
+    artBox(c,v,0,0,0,180,69,37);
+    artFace(c,v,180,0,0,2);
+    artRect(c,4,4,61,29,1);
+    for(int i=8;i<31;i+=4) artLine(c,10,i,43,i,1);
+    artCircle(c,55,18,6,2);
+    artLine(c,52,21,58,15,1);
+    CGContextRestoreGState(c);
+    artFace(c,v,0,69,0,1);
+    artRect(c,4,4,172,29,1);
+    artRect(c,9,9,38,8,2);
+    for(int i=0;i<5;i++) artRect(c,9+8*i,21,6,7,i?1:2);
+    for(int i=0;i<12;i++) artLine(c,57+3*i,10,57+3*i,28,1);
+    artRect(c,101,8,68,21,1);
+    artLine(c,125,13,143,13,2);
+    CGContextRestoreGState(c);
+    artFace(c,v,0,0,0,0);
+    artRect(c,3,5,174,43,1);
+    for(int i=0;i<5;i++) artRect(c,6+9*i,53,7,10,i<1+energy*4?2:1);
+    for(int i=0;i<8;i++) artLine(c,133+5*i,54,133+5*i,62,1);
+    CGContextRestoreGState(c);
+    artBox(c,v,1,4,-53,3,42,53);
+    artBox(c,v,104,8,-8,73,36,8);
+    artCard(c,v,104,-8,1);
+    artFace(c,v,104,44,-8,1);
+    for(int i=2;i<8;i+=2) artLine(c,0,i,72,i,1);
+    CGContextRestoreGState(c);
+    if(position>.1f && position<1){
+        double settle=fmax(0,5*position-4);
+        double lead=fmin(1,(position-.1)/.7);
+        artCard(c,v,4+100*lead-2*sin(M_PI*settle),-15+7*settle,2);
+    }
+    artBox(c,v,177,4,-21,3,42,21);
+    artFace(c,v,4,44,-14,1);
+    artRect(c,0,0,73,14,1);
+    artLine(c,2,7,71,7,1);
+    for(int i=0;i<3;i++){
+        int x=21+i*15;
+        artCircle(c,x,7,5,1);
+        artLine(c,x,7,x+4*cos(6*M_PI*position),7+4*sin(6*M_PI*position),2);
+    }
+    CGContextRestoreGState(c);
+    artBox(c,v,4,8,-49,73,36,35);
+    artCard(c,v,4,-49,2);
+    artFace(c,v,4,44,-49,1);
+    for(int i=2;i<35;i+=3) artLine(c,0,i,72,i,1);
+    CGContextRestoreGState(c);
+    for(int i=0;i<2;i++) artBox(c,v,9+i*55,45,-53,7,3,53);
+    artBox(c,v,79,1,-32,23,50,32);
+    artFace(c,v,79,51,-32,1);
+    artRect(c,4,4,15,5,energy>.25f?2:1);
+    artCircle(c,11.5,20,8,2);
+    artCircle(c,11.5,20,5,1);
+    artLine(c,11.5,20,11.5+5*cos(4*M_PI*position),20+5*sin(4*M_PI*position),2);
+    CGContextRestoreGState(c);
+    artFace(c,v,102,1,-32,2);
+    artRect(c,4,15,42,13,2);
+    for(int i=4;i<10;i+=3) artLine(c,6,i,43,i,1);
+    CGContextRestoreGState(c);
+}
+
+static void artRelays(CGContextRef c,uint32_t contacts,float energy) {
+    ArtView v={43,8,.985,.155,-.69,.43};
+    for(int i=0;i<2;i++) artBox(c,v,6+132*i,4,108,22,36,10);
+    artBox(c,v,0,0,0,166,44,109);
+    artFace(c,v,0,0,0,0);
+    for(int i=0;i<3;i++) {
+        int a=5+i*53;
+        artRect(c,a,5,49,34,1);
+        for(int k=10;k<35;k+=5) artLine(c,a+7,k,a+42,k,1);
+    }
+    CGContextRestoreGState(c);
+    artFace(c,v,166,0,0,2);
+    artRect(c,4,5,36,99,1);
+    for(int i=0;i<4;i++){
+        artPen(c,1);
+        CGContextMoveToPoint(c,36,16+i*3);
+        CGContextAddCurveToPoint(c,8+i*3,16+i*3,6+i*3,86,36,80-i*3);
+        CGContextStrokePath(c);
+    }
+    artRect(c,8,85,28,13,1);
+    for(int i=0;i<6;i++) artLine(c,11+4*i,89,11+4*i,94,1);
+    CGContextRestoreGState(c);
+    artFace(c,v,0,44,0,1);
+    artRect(c,5,4,156,10,1);
+    for(int i=0;i<32;i++){
+        double x=9+4.5*i+2*(i/8);
+        int on=(contacts>>i)&1;
+        artRect(c,x,7,2.5,4,on?2:1);
+        if(on) artLine(c,x+1.25,8,x+1.25,10,2);
+    }
+    for(int j=0;j<2;j++) {
+        int y=18+j*35;
+        artRect(c,5,y,156,32,1);
+        for(int i=0;i<8;i++){
+            int x=9+i*19;
+            unsigned bits=(contacts>>(j*16+i*2))&3;
+            int light=bits?2:1;
+            artLine(c,x+4,y+3,x+4,y+28,1);
+            artRect(c,x,y+9,8,14,light);
+            artRect(c,x-1,y+7,10,2,light);
+            artRect(c,x-1,y+23,10,2,light);
+            for(int k=11;k<23;k+=3) artLine(c,x,y+k,x+8,y+k+1,light);
+            for(int k=0;k<2;k++){
+                int active=(bits>>k)&1;
+                int a=x+12+3*k;
+                artLine(c,x+4,y+3+k*2,a,y+3+k*2,1);
+                artLine(c,a,y+3+k*2,a,y+10+k*3,1);
+                artLine(c,a,y+27,a+(active?0:-2),y+10+k*3,active?2:1);
+            }
+            artLine(c,x-1,y+28,x+15,y+28,2);
+        }
+    }
+    artRect(c,5,89,156,15,1);
+    for(int i=0;i<10;i++) {
+        int a=13+i*8;
+        artCircle(c,a,99,1.8,1);
+        artLine(c,a,99,a+1,93,2);
+    }
+    for(int i=0;i<3;i++) artRect(c,99+11*i,94,8,5,i<energy*3?2:1);
+    artCircle(c,145,96.5,5,2);
+    artLine(c,145,96.5,148,93,1);
+    CGContextRestoreGState(c);
+}
+
+static void drawMachine(CGContextRef c,int model,float phase,float energy,uint32_t contacts) {
     CGContextSaveGState(c);
     CGContextSetLineJoin(c,kCGLineJoinRound);
     CGContextSetLineCap(c,kCGLineCapRound);
-    CGContextSetRGBFillColor(c,.043,.129,.106,1);
+    const CGFloat *fill=phosphor.fill;
+    CGContextSetRGBFillColor(c,fill[0],fill[1],fill[2],1);
     if(model<2) artDisk(c,model,phase,energy);
     else if(model<4) artCabinet(c,model,phase,energy);
-    else artPrinter(c,phase,energy);
+    else if(model==4) artPrinter(c,phase,energy);
+    else if(model==5) artReader(c,phase,energy);
+    else artRelays(c,contacts,energy);
     CGContextRestoreGState(c);
 }

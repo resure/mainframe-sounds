@@ -10,9 +10,15 @@ typedef struct Machine {
     float load, speed, flutter, motor, blade, fan, mains, roller, capstan, pin;
     float air, draft, bass, edge, body[2], shell[2], contact[2];
     float hit, meter, drive, tone, response;
-    int sparse, lineSamples;
-    float gapScale;
+    int lineSamples;
+    float duration;
 } Machine;
+
+static inline int workload_length(int natural, float duration, int minimum) {
+    if (duration <= 0 || duration == 1.f) return natural;
+    int length = (int)(natural * duration + .5f);
+    return length < minimum ? minimum : length;
+}
 
 static inline float machine_rand(Machine *m) {
     m->rng = 1664525u * m->rng + 1013904223u;
@@ -41,21 +47,6 @@ static inline void machine_strike(Machine *m, float force) {
     m->meter = fmaxf(m->meter, fabsf(force));
 }
 
-static inline int gap_samples(float activity, float scale, float extra) {
-    float idle = 1.f - activity;
-    return (int)(48000.f * (.035f + (idle * idle * 4.f + .05f + extra) * scale));
-}
-
-static inline int machine_gap(Machine *m, float activity) {
-    return gap_samples(activity, .3f + machine_rand(m), 0);
-}
-
-static inline int print_interval(float activity, float scale) {
-    float sparse = fmaxf(0, .35f - activity);
-    if (!scale) return (int)(48000.f * 48.f * sparse * sparse);
-    return gap_samples(activity, scale, 450.f * sparse * sparse);
-}
-
 static inline float printer_position(const Machine *m) {
     float travel;
     if (m->stage == 1) travel = m->lineSamples - m->remaining;
@@ -69,7 +60,8 @@ static inline void machine_event(Machine *m, int model, float activity) {
     if (model == 2) {
         if (!m->group) {
             m->stage = (int)(4 * random);
-            m->group = 1 + (int)((3 + 12 * activity) * machine_rand(m));
+            int intervals = (int)((3 + 12 * activity) * machine_rand(m));
+            m->group = 1 + workload_length(intervals, m->duration, 0);
             m->cadence = 820 + (int)(machine_rand(m) * 4300);
             m->tone = .45f + .34f * m->stage;
             m->drive = .42f + .58f * machine_rand(m);
@@ -80,7 +72,7 @@ static inline void machine_event(Machine *m, int model, float activity) {
         machine_strike(m, accent * (.5f + .5f * m->drive));
         if (!--m->group) {
             m->load = 0;
-            m->remaining = machine_gap(m, activity);
+            m->remaining = 0;
         } else if (m->stage == 0) {
             m->remaining = 540 + (int)(random * random * 7500);
         } else if (m->stage == 1) {
@@ -90,21 +82,26 @@ static inline void machine_event(Machine *m, int model, float activity) {
         }
     } else if (model == 3) {
         if (!m->stage) {
+            float tapeLength = .6f + activity;
             if (!m->group) {
                 m->direction = random < .23f ? -1 : 1;
-                m->group = m->direction < 0 ? 1 : 1 + (int)(machine_rand(m) * 6);
+                m->group = m->direction < 0 ? 1 :
+                    workload_length(1 + (int)(machine_rand(m) * (6 * tapeLength)), m->duration, 1);
+                if (m->group > 10) m->group = 10;
                 m->drive = m->direction < 0 ? .98f : .44f + .34f * machine_rand(m);
                 m->cadence = 2600 + (int)(machine_rand(m) * 18000);
                 m->response = .00023f + .00062f * machine_rand(m);
             }
             m->load = m->drive;
-            m->remaining = m->direction < 0 ? 9000 + (int)(machine_rand(m) * 95000)
-                                           : (int)(m->cadence * (.4f + 3.f * random * random));
+            if (m->direction < 0) {
+                int rewind = 9000 + (int)(machine_rand(m) * 95000);
+                m->remaining = workload_length((int)(rewind * tapeLength), m->duration, 1);
+            } else m->remaining = (int)(m->cadence * (.4f + 3.f * random * random));
             m->stage = 1;
             machine_strike(m, .55f + .37f * machine_rand(m));
         } else {
             m->load = 0;
-            m->remaining = --m->group ? 2400 + (int)(random * 7800) : 4300 + machine_gap(m, activity);
+            m->remaining = --m->group ? 2400 + (int)(random * 7800) : 0;
             m->stage = 0;
             machine_strike(m, -.62f - .35f * random);
         }
@@ -112,7 +109,8 @@ static inline void machine_event(Machine *m, int model, float activity) {
         switch (m->stage) {
             case 0:
                 if (!m->group) {
-                    m->group = 1 + (int)(machine_rand(m) * (2 + 5 * activity));
+                    int lines = 1 + (int)(machine_rand(m) * (2 + 5 * activity));
+                    m->group = workload_length(lines, m->duration, 1);
                     m->drive = .37f + .29f * machine_rand(m);
                     m->tone = .6f + .38f * machine_rand(m);
                     m->columns = 6 + (int)(machine_rand(m) * 4);
@@ -138,10 +136,7 @@ static inline void machine_event(Machine *m, int model, float activity) {
                 break;
             default:
                 if (--m->group) m->remaining = 1200 + (int)(random * 3600);
-                else if (m->sparse) {
-                    m->gapScale = .3f + machine_rand(m);
-                    m->remaining = 0;
-                } else m->remaining = machine_gap(m, activity);
+                else m->remaining = 0;
                 m->stage = 0;
                 machine_strike(m, -.5f);
         }
@@ -162,15 +157,13 @@ static inline float machine_sample(Machine *m, int model, float activity, float 
     float wind = .82f * (m->draft - m->bass) + .115f * (m->air - m->draft);
     wind *= 1.f + .13f * machine_sine(fan);
     wind *= airflow;
-    wind += (.23f + .77f * airflow) * (.036f * machine_sine(blade) + .026f * machine_sine(7.f * fan));
-    float sound = power + wind * speed;
+    float blades = (.23f + .77f * airflow) * (.036f * machine_sine(blade) + .026f * machine_sine(7.f * fan));
+    float humLevel = model == 2 ? .36f : 1.f;
+    float sound = humLevel * power + (wind + humLevel * blades) * speed;
     if (model != 2) sound *= model == 3 ? .69f : .32f;
     if (activity <= .001f || speed <= .78f) {
         m->load = 0;
         m->stage = m->remaining = m->group = 0;
-        m->gapScale = 0;
-    } else if (model == 4 && m->sparse && !m->group) {
-        if (++m->remaining >= print_interval(activity, m->gapScale)) machine_event(m, model, activity);
     } else if (--m->remaining <= 0) {
         machine_event(m, model, activity);
     } else if (model == 4 && m->stage == 2 && m->remaining == 2200) {

@@ -1,7 +1,6 @@
 #pragma once
 
-#include <math.h>
-#include <stdint.h>
+#include "machines.h"
 
 typedef struct {
     float x, y;
@@ -15,8 +14,8 @@ typedef struct Drive {
     enum DriveTask task;
     float force, position, tone, drift;
     int cadence, interval;
-    int loaded, delay, burst, steps, direction;
-    float idle;
+    int delay, burst, steps, direction;
+    float duration;
     DriveMode modes[5];
 } Drive;
 
@@ -33,17 +32,13 @@ static inline float drive_seek(Drive *d, int scsi, float activity) {
     float hit;
     if (!d->steps) {
         if (!d->burst) {
-            if (activity <= 0.0f) return 0;
-            if (d->idle > 0) {
-                d->idle -= (.12f + activity) / (1.02f - activity);
-                return 0;
-            }
             float choice = drive_random(d);
             d->task = choice < .43f ? RandomSeek : choice < .74f ? TrackRead :
                       choice < .91f ? Sweep : Retry;
-            d->burst = 2 + (int)((3 + activity * (scsi ? 19 : 7)) * drive_random(d));
+            int intervals = 1 + (int)((3 + activity * (scsi ? 19 : 7)) * drive_random(d));
             d->cadence = (scsi ? 400 : 800) * (1 + (int)(drive_random(d) * 5));
-            if (d->task == Retry) d->burst = 2 + (int)(4 * drive_random(d));
+            if (d->task == Retry) intervals = 1 + (int)(4 * drive_random(d));
+            d->burst = 1 + workload_length(intervals, d->duration, 0);
         }
         float target = drive_random(d);
         switch (d->task) {
@@ -75,14 +70,10 @@ static inline float drive_seek(Drive *d, int scsi, float activity) {
     } else {
         hit = -1.12f * d->force;
         float pause = drive_random(d);
-        if (--d->burst > 0 && activity > 0) {
+        if (--d->burst > 0) {
             if (d->task == TrackRead) d->delay = d->cadence + (int)(pause * 80);
             else if (d->task == Retry) d->delay = 4 * d->cadence + 1650;
             else d->delay = (scsi ? 185 : 950) + (int)(pause * pause * (scsi ? 1250 : 5100));
-        } else {
-            d->burst = 0;
-            d->delay = 1700;
-            d->idle = 500 + 47000 * pause;
         }
     }
     d->strike = fabsf(hit);
@@ -90,7 +81,7 @@ static inline float drive_seek(Drive *d, int scsi, float activity) {
     return hit * d->direction;
 }
 
-static inline float drive_sample(Drive *d, int model, float activity, float speed, float airflow, int linked) {
+static inline float drive_sample(Drive *d, int model, float activity, float speed, float airflow) {
     const float tau = 6.28318530718f;
     float noise = 2 * drive_random(d) - 1;
     d->rumble += .016f * (noise - d->rumble);
@@ -109,20 +100,12 @@ static inline float drive_sample(Drive *d, int model, float activity, float spee
     float bearing = (.019f + 2.2f * d->drift) * sinf(12 * angle + .3f * rotor)
                   + .012f * sinf((model ? 24 : 34) * angle);
     float wash = .58f * d->rumble + .118f * d->air + .048f * d->hiss;
-    float motor = speed * (hum + (airflow * wash + .65f * bearing) * (.93f + .07f * rotor));
+    const float motorLevel = .30f;
+    float motor = speed * (motorLevel * hum + (airflow * wash + motorLevel * .65f * bearing) * (.93f + .07f * rotor));
 
-    if (speed < .88f) {
-        d->loaded = d->burst = d->steps = 0;
-    } else if (!d->loaded && speed > .96f) {
-        d->loaded = 1;
-        d->task = Sweep;
-        d->cadence = 800;
-        d->burst = linked ? 0 : model ? 6 : 3;
-        d->delay = 0;
-    }
     float impulse = 0;
-    if (linked && activity <= 0) d->burst = d->steps = 0;
-    else if (d->loaded && d->delay <= 0) impulse = drive_seek(d, model, activity);
+    if (activity <= 0 || speed <= .96f) d->burst = d->steps = d->delay = 0;
+    else if (d->delay <= 0) impulse = drive_seek(d, model, activity);
     if (d->delay > 0) --d->delay;
     d->meter *= .99952f;
     d->strike *= model ? .975f : .984f;

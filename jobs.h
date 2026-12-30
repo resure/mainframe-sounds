@@ -2,16 +2,18 @@
 
 typedef struct {
     int model;
-    float load, level, pan;
+    float load, level, pan, frequency;
 } Input;
 
 typedef struct {
     uint32_t rng;
-    unsigned pending;
-    int active, model, pause, number;
-    float cooldown[channels];
-    int previous[channels];
+    unsigned pending, running;
+    int active, model, number;
+    bool linked;
+    float pause, cooldown[channels], credit[channels];
 } Jobs;
+
+static const int jobOrder[count]={cardReader,relayComputer,mainframe,winchester,scsiDrive,tapeUnit,dotMatrix};
 
 static float jobRandom(Jobs *jobs){
     jobs->rng=jobs->rng*1664525u+1013904223u;
@@ -19,64 +21,94 @@ static float jobRandom(Jobs *jobs){
 }
 
 static bool workInProgress(const Bank *bank,int model){
-    return model<2?bank->drives[model].burst>0:bank->machines[model-2].group>0;
+    if(model==cardReader)return bank->reader.group>0;
+    if(model==relayComputer)return bank->relays.group>0;
+    return model<mainframe?bank->drive.burst>0:bank->machine.group>0;
 }
 
-static void advanceJobs(Jobs *jobs,Bank *banks,const Input *rows){
-    unsigned ready=0;
-    for(int i=0;i<channels;i++){
-        int model=rows[i].model;
-        float load=rows[i].load;
-        bool idle=load==0 || model<0;
-        if(jobs->previous[i]!=model || idle){
-            jobs->previous[i]=model;
-            jobs->cooldown[i]=0;
-            jobs->pending&=~(1u<<i);
-        }
-        if(idle) continue;
-        if(jobs->cooldown[i]>0){
-            int gap=model==4?print_interval(load,1):gap_samples(load,1,0);
-            jobs->cooldown[i]-=(float)frames/gap;
-        }
-        if(jobs->cooldown[i]<=0)ready|=1u<<i;
-    }
+static bool ready(const Bank *bank,int model){
+    return bank->speed>(model<mainframe?.96f:.78f);
+}
+
+static void beginWork(Bank *bank,int model,float duration){
+    if(model<mainframe)bank->drive.duration=duration;
+    else if(model==cardReader)bank->reader.duration=duration;
+    else if(model==relayComputer)bank->relays.duration=duration;
+    else bank->machine.duration=duration;
+}
+
+static float jobGap(Jobs *jobs){
+    return .65f+jobRandom(jobs)*1.7f;
+}
+
+static unsigned advanceJobs(Jobs *jobs,Bank *banks,const Input *rows,unsigned eligible,float elapsed,float duration){
+    jobs->pending&=eligible;
     if(jobs->active){
         int i=jobs->active-1;
-        if(rows[i].model==jobs->model && rows[i].load>0){
-            if(workInProgress(&banks[i],jobs->model))return;
-            jobs->cooldown[i]=.3f+jobRandom(jobs);
-        }
+        if((eligible&(1u<<i)) && workInProgress(&banks[i],jobs->model))return 1u<<i;
         jobs->active=0;
-        jobs->pause=jobs->pending?3400+jobRandom(jobs)*7400:12000+jobRandom(jobs)*31000;
-        return;
+        jobs->pause=jobs->pending?.08f+jobRandom(jobs)*.20f:jobGap(jobs);
+        return 0;
     }
-    if(jobs->pause>0){
-        jobs->pause-=frames;
-        return;
-    }
+    if(jobs->pause>0 && (jobs->pause-=elapsed)>0)return 0;
     if(!jobs->pending){
-        if(!ready)return;
-        jobs->pending=ready;
+        jobs->model=-1;
         jobs->number=jobs->number%99+1;
-    }
-    static const int order[]={2,0,1,3,4};
-    for(int k=0;k<count;k++){
-        int model=order[k];
         for(int i=0;i<channels;i++){
-            if(!(jobs->pending&(1u<<i)) || rows[i].model!=model)continue;
-            Bank *bank=&banks[i];
-            if(bank->speed[model]<=(model<2?.96f:.78f))return;
-            if(model<2){
-                Drive *disk=&bank->drives[model];
-                if(!disk->burst) disk->idle=disk->delay=0;
-            }else{
-                Machine *machine=&bank->machines[model-2];
-                if(!machine->group) machine->remaining=0;
+            if(!(eligible&(1u<<i)))continue;
+            // Carry fractional work forward to avoid long unlucky gaps on rare units.
+            jobs->credit[i]+=rows[i].frequency;
+            if(rows[i].frequency>=1 || jobs->credit[i]>jobRandom(jobs)){
+                jobs->pending|=1u<<i;
+                jobs->credit[i]-=1;
             }
-            jobs->pending&=~(1u<<i);
-            jobs->active=i+1;
-            jobs->model=model;
-            return;
+        }
+        if(!jobs->pending){
+            jobs->pause=jobGap(jobs);
+            return 0;
         }
     }
+    for(int k=0;k<count;k++){
+        int model=jobOrder[k];
+        int i=slotForModel(model);
+        if(!(jobs->pending&(1u<<i)))continue;
+        if(!ready(&banks[i],model))return 0;
+        beginWork(&banks[i],model,duration);
+        jobs->pending&=~(1u<<i);
+        jobs->active=i+1;
+        jobs->model=model;
+        return 1u<<i;
+    }
+    return 0;
+}
+
+static unsigned scheduleWork(Jobs *jobs,Bank *banks,const Input *rows,bool linked,float intensity){
+    unsigned eligible=0;
+    for(int i=0;i<channels;i++){
+        if(rows[i].model>=0 && rows[i].load>0 && rows[i].frequency>0)eligible|=1u<<i;
+    }
+    if(!eligible || intensity<=0 || linked!=jobs->linked)*jobs=(Jobs){.rng=jobs->rng,.linked=linked};
+    if(!eligible || intensity<=0)return 0;
+    float duration=.4f+intensity*(1.52f-.64f*intensity);
+    float elapsed=(frames/48000.f)*exp2f((intensity-.5f)*5.f);
+    if(linked)return advanceJobs(jobs,banks,rows,eligible,elapsed,duration);
+    for(int i=0;i<channels;i++){
+        int model=rows[i].model;
+        unsigned bit=1u<<i;
+        if(!(eligible&bit)){
+            jobs->running&=~bit;
+            jobs->cooldown[i]=0;
+            continue;
+        }
+        if(jobs->running&bit){
+            if(workInProgress(&banks[i],model))continue;
+            jobs->running&=~bit;
+            jobs->cooldown[i]=.5f+jobRandom(jobs);
+        }
+        float gap=.16f+1.6f*(1.f/rows[i].frequency-1.f);
+        if(!ready(&banks[i],model) || (jobs->cooldown[i]-=elapsed/gap)>0)continue;
+        beginWork(&banks[i],model,duration);
+        jobs->running|=bit;
+    }
+    return jobs->running;
 }

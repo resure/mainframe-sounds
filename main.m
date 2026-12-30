@@ -1,17 +1,16 @@
 #import <Cocoa/Cocoa.h>
 #import "engine.h"
 #import "art.h"
+#import "cabinets.h"
 
-static NSString *titles[]={@"Winchester",@"SCSI Drive",@"Mainframe",@"Tape Unit",@"Dot Matrix"};
-static NSString *specs[]={@"5.25 IN   /   FIXED DISK",@"3.5 IN   /   FAST SCSI",@"SYSTEM 360   /   PROCESSOR",@"9 TRACK   /   MAGNETIC TAPE",@"9 PIN   /   DOT MATRIX"};
+static NSString *titles[count]={@"Winchester",@"SCSI Drive",@"Processor",@"Tape Unit",@"Dot Matrix",@"Card Reader",@"Relay Bank"};
+static NSString *stages[count]={@"SEEK",@"SEEK",@"COMPUTE",@"TAPE",@"PRINT",@"READ",@"SWITCH"};
 static NSColor *color(unsigned rgb){
     return [NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
 }
 #define R NSMakeRect
 #define P NSMakePoint
 #define ink 0x292b29
-#define mint 0x9affc4
-#define dim 0x68c995
 static NSBezierPath *shape(NSRect r,float radius){
     return [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
 }
@@ -58,10 +57,10 @@ static NSPoint key(NSRect r,BOOL active,BOOL orange,BOOL dark){
         gradient(top,4,orange?0xff8346:active?0xc5c1b4:0xf4f2e8,orange?0xf05a23:active?0xe0dccf:0xdcd9ce);
     return P(NSMidX(r),NSMidY(r)-2);
 }
-static void indicator(NSPoint center,BOOL lit,BOOL dark){
+static void indicator(NSPoint center,unsigned light,BOOL dark){
     NSRect lens=R(center.x-13,center.y-15,26,7);
     box(lens,2,dark?0x131516:0x30312d);
-    if(lit) box(NSInsetRect(lens,1,1),1,0xff6927);
+    if(light)box(NSInsetRect(lens,1,1),1,light);
 }
 static BOOL isDark(NSView *view){
     return [[view.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
@@ -70,16 +69,67 @@ static void faceplate(NSRect r,BOOL dark){
     NSGradient *finish=[[NSGradient alloc] initWithStartingColor:color(dark?0x363b3d:0xeeeadd) endingColor:color(dark?0x232627:0xd5d1c4)];
     [finish drawFromPoint:P(0,NSMinY(r)) toPoint:P(0,NSMaxY(r)) options:NSGradientDrawsBeforeStartingLocation|NSGradientDrawsAfterEndingLocation];
 }
-enum { rowActivity, rowVolume, rowPan, rowControls };
-static int control(int row,int column){return 3+row*rowControls+column;}
-static int rowY(int row){return 133+58*row;}
-static BOOL isPan(int i){return i>=3 && (i-3)%rowControls==rowPan;}
+enum { rowFrequency, rowActivity, rowVolume, rowPan, rowControls };
+enum { intensityControl, fanControl, masterControl, globalControls };
+enum { panelWidth=1000, panelHeight=720, compactWidth=390, compactHeight=144 };
+static BOOL compact;
+static NSRect panelBounds(void){return compact?R(0,0,compactWidth,compactHeight):R(0,0,panelWidth,panelHeight);}
+static void drawActivityLamp(BOOL on,BOOL dark){
+    NSRect rim=R(5,5,14,14),lens=R(7.5,7.5,9,9);
+    gradient(rim,7,dark?0x131616:0x8d897c,dark?0x5c6261:0xfffdf5);
+    box(NSInsetRect(rim,1,1),6,0x111412);
+    if(on){
+        NSColor *glow=color(phosphor.glow);
+        NSGradient *halo=[[NSGradient alloc] initWithStartingColor:[glow colorWithAlphaComponent:.45]
+                                                      endingColor:[glow colorWithAlphaComponent:0]];
+        NSPoint center=P(12,12);
+        [halo drawFromCenter:center radius:3 toCenter:center radius:11 options:0];
+    }
+    gradient(lens,4.5,on?phosphor.bright:phosphor.meter,on?phosphor.glow:phosphor.top);
+    box(R(NSMinX(lens)+2,NSMinY(lens)+1.5,4,1.5),.75,on?0xfffeed:phosphor.rule);
+}
+static NSRect displayGlass(void){return R(41,82,918,393);}
+static NSRect jobLabel(void){return R(60,94,220,28);}
+static NSRect channelKey(int i){return R(31+i*135,512,128,68);}
+static NSRect channelDisplay(int i){return R(31+i*135,69,128,117);}
+static NSRect meterStrip(int i){
+    NSRect r=channelDisplay(i);
+    return R(NSMinX(r)+32,NSMaxY(r)-23,86,12);
+}
+static int litBars(float level){
+    int n=0;
+    while(n<11 && level>.002f*exp2f(n*.68f))n++;
+    return n;
+}
+static NSRect compactKey(void){return compact?R(16,64,56,64):R(31,618,60,74);}
+static NSRect endSoloKey(void){return R(98,618,72,74);}
+static NSRect mixerKey(void){return audio.solo?R(177,618,60,74):R(98,618,139,74);}
+static NSRect powerKey(void){return compact?R(274,64,100,64):R(756,618,213,74);}
+static NSRect lampFrame(CGFloat center){
+    CGFloat scale=MIN(1,center/18);
+    CGFloat x=NSMaxX(powerKey())-(compact?268:381)*scale;
+    return R(x,center-12*scale,24*scale,24*scale);
+}
+static int firstControl(void){return compact?masterControl:intensityControl;}
+static NSSize panelSize(NSSize available){
+    NSSize size=panelBounds().size;
+    CGFloat scale=MAX(.78,MIN(1,MIN((available.width-30)/size.width,(available.height-30)/size.height)));
+    return NSMakeSize(size.width*scale,size.height*scale);
+}
+static void configureWindow(NSWindow *window){
+    NSSize size=panelBounds().size;
+    window.contentMinSize=NSMakeSize(size.width*.78,size.height*.78);
+    window.contentAspectRatio=size;
+}
+static int control(int row,int column){return globalControls+row*rowControls+column;}
+static BOOL isPan(int i){return i>=globalControls && (i-globalControls)%rowControls==rowPan;}
 static atomic_int *parameter(int i){
-    if(i==0) return &audio.load;
-    if(i==1) return &audio.fan;
-    if(i==2) return &audio.volume;
-    Channel *ch=&audio.strip[(i-3)/rowControls];
-    switch((i-3)%rowControls){
+    if(i==intensityControl) return &audio.intensity;
+    if(i==fanControl) return &audio.fan;
+    if(i==masterControl) return &audio.volume;
+    Channel *ch=&audio.strip[(i-globalControls)/rowControls];
+    switch((i-globalControls)%rowControls){
+        case rowFrequency: return &ch->frequency;
         case rowActivity: return &ch->activity;
         case rowVolume: return &ch->volume;
         default: return &ch->pan;
@@ -88,12 +138,10 @@ static atomic_int *parameter(int i){
 static int setting(int i){return atomic_load(parameter(i));}
 static void adjust(int i,int n){atomic_store(parameter(i),MIN(100,MAX(isPan(i)?-100:0,n)));}
 static NSRect track(int i){
-    if(i<3){
-        if(audio.mixing) return R(i==1?243:412,484,126,0);
-        return R(44+178*i,484,130,0);
-    }
-    const int start[]={303,477,649};
-    return R(start[(i-3)%rowControls],rowY((i-3)/rowControls),isPan(i)?76:101,0);
+    if(compact && i==masterControl)return R(101,109,144,0);
+    if(i<globalControls)return R(272+i*165,668,120,0);
+    int n=i-globalControls;
+    return R(NSMidX(channelKey(n/rowControls))-44,241+77*(n%rowControls),88,0);
 }
 static CGFloat thumb(int i,NSRect r){
     float v=setting(i);
@@ -102,22 +150,35 @@ static CGFloat thumb(int i,NSRect r){
 static void fader(int i,BOOL dark){
     NSRect r=track(i);
     int x=NSMinX(r),y=NSMinY(r),w=r.size.width,v=setting(i);
-    BOOL pan=isPan(i);
+    BOOL pan=isPan(i),small=i>=globalControls;
     unsigned text=dark?0xf1eee3:ink;
-    if(i<3) label(i==2?(audio.mixing?@"MASTER":@"VOLUME"):i?@"FAN":@"ACTIVITY",x-10,437,12,text,1,1,0);
+    NSString *names[]={@"FREQUENCY",@"ACTIVITY",@"VOLUME",@"PAN"};
+    NSString *globals[]={@"INTENSITY",@"FAN",compact?@"VOLUME":@"MASTER"};
+    NSString *name=i>=globalControls?names[(i-globalControls)%rowControls]:globals[i];
     NSString *value=[NSString stringWithFormat:@"%d%%",v];
     if(pan) value=v?[NSString stringWithFormat:@"%@%d",v<0?@"L":@"R",abs(v)]:@"C";
-    label(value,x+w+(i<3?-9:pan?28:35),i<3?436:y-9,13,text,1,0,1);
-    int ticks=pan?10:20;
+    label(name,x-10,y-(small?46:47),12,text,1,small?.3:1,0);
+    NSDictionary *style=textStyle(13,text,1,0);
+    [value drawAtPoint:P(x+w+10-[value sizeWithAttributes:style].width,y-(small?47:48)) withAttributes:style];
+    int ticks=small?10:20;
     for(int j=0;j<=ticks;j++){
         float a=x+w*(float)j/ticks;
         BOOL midpoint=pan && j==ticks/2;
-        line(a,y-11,a,y-11-(midpoint?12:j%5?4:9),midpoint?0xf27035:dark?0xacb1ac:0x676960,midpoint?2:1);
+        float base=y-11;
+        line(a,base,a,base-(midpoint?10:j%5?4:8),midpoint?0xf27035:dark?0xacb1ac:0x676960,midpoint?2:1);
     }
     box(R(x-10,y-3,w+20,9),4,dark?0x535857:0xfbf9ec);
     box(R(x-10,y-4,w+20,8),4,dark?0x121415:0x76766e);
     box(R(x-9,y-3,w+18,6),3,dark?0x080a0b:0x272824);
     float k=thumb(i,r);
+    if(small){
+        box(R(k-10,y-15,21,34),2,dark?0x151718:0xa4a196);
+        box(R(k-10,y-17,20,34),2,0x101211);
+        gradient(R(k-9,y-16,18,30),1.5,dark?0x777b79:0x595a54,0x303331);
+        line(k-8,y-15,k+8,y-15,dark?0xa9aca6:0x96958e,1);
+        box(R(k-1.5,y-13,3,24),.5,pan?0xff8443:0xfff4d8);
+        return;
+    }
     box(R(k-13,y-15,27,35),3,dark?0x151718:0xa4a196);
     box(R(k-13,y-17,26,35),3,dark?0x0d0e0e:0x181918);
     gradient(R(k-12,y-16,24,30),2,dark?0x777b79:0x555751,dark?0x414545:0x242623);
@@ -128,36 +189,115 @@ static void storeMix(void){
     NSMutableArray *rows=[NSMutableArray array];
     for(int i=0;i<channels;i++){
         Channel *ch=&audio.strip[i];
-        [rows addObject:@[@(atomic_load(&ch->model)),@(atomic_load(&ch->activity)),@(atomic_load(&ch->volume)),
-                          @(atomic_load(&ch->enabled)),@(atomic_load(&ch->pan))]];
+        [rows addObject:@[@(slotModel[i]),@(atomic_load(&ch->activity)),@(atomic_load(&ch->volume)),
+                          @(atomic_load(&ch->enabled)),@(atomic_load(&ch->pan)),@(atomic_load(&ch->frequency))]];
     }
     [NSUserDefaults.standardUserDefaults setObject:rows forKey:@"MixerRows"];
 }
-static void restoreMix(void){
-    audio.linked=[NSUserDefaults.standardUserDefaults boolForKey:@"LinkedJobs"];
-    NSArray *rows=[NSUserDefaults.standardUserDefaults arrayForKey:@"MixerRows"];
-    if(rows.count!=channels)return;
-    for(int i=0;i<channels;i++){
-        NSArray *row=rows[i];
-        if(![row isKindOfClass:NSArray.class] || (row.count!=4 && row.count!=5))continue;
-        int model=[row[0] intValue];
-        if(model<0 || model>=count)continue;
-        audio.strip[i].model=model;
+static void restoreMix(NSArray *rows,NSNumber *linked){
+    audio.linked=linked?linked.boolValue:YES;
+    if(rows.count!=5 && rows.count!=channels)return;
+    BOOL seen[channels]={NO};
+    int active=0;
+    for(NSArray *row in rows){
+        if(![row isKindOfClass:NSArray.class] || row.count<4 || row.count>6)continue;
+        int i=slotForModel([row[0] intValue]);
+        if(i<0 || (seen[i] && (audio.strip[i].enabled || ![row[3] boolValue])))continue;
+        seen[i]=YES;
         audio.strip[i].enabled=[row[3] boolValue];
         adjust(control(i,rowActivity),[row[1] intValue]);
         adjust(control(i,rowVolume),[row[2] intValue]);
-        adjust(control(i,rowPan),row.count==5?[row[4] intValue]:0);
+        adjust(control(i,rowPan),row.count>=5?[row[4] intValue]:0);
+        if(row.count==6)adjust(control(i,rowFrequency),[row[5] intValue]);
+        if(audio.strip[i].enabled)active++;
     }
+    for(int i=0;i<channels;i++)if(!seen[i]){
+        BOOL newUnit=rows.count==5 && slotModel[i]>=cardReader;
+        audio.strip[i].enabled=newUnit && audio.linked && active>1;
+    }
+}
+static BOOL audible(int i){
+    int solo=audio.solo;
+    return solo?solo==i+1:audio.strip[i].enabled;
+}
+static const CGFloat cabinetCenter[count]={
+    [cardReader]=113, [relayComputer]=231, [winchester]=347, [mainframe]=500,
+    [scsiDrive]=653, [tapeUnit]=769, [dotMatrix]=887
+};
+static const CGFloat cabinetScale=.95;
+enum { shelfY=380, busY=407, captionY=441 };
+static NSSize cabinetCanvas(int model){
+    return NSMakeSize(cabinetSize[model].width,cabinetSize[model].height+cabinetSize[model].paper+5);
+}
+static NSRect cabinetFrame(int model){
+    NSSize size=cabinetCanvas(model);
+    CGFloat w=size.width*cabinetScale,h=size.height*cabinetScale;
+    return R(cabinetCenter[model]-w/2,shelfY-h,w,h);
+}
+static NSRect unitBounds(int model){
+    NSRect image=NSInsetRect(cabinetFrame(model),-9,-9);
+    return NSIntegralRect(NSUnionRect(image,R(cabinetCenter[model]-53,captionY-9,106,18)));
+}
+static NSRect linkBounds(int model){
+    CGFloat x=cabinetCenter[model],cpu=cabinetCenter[mainframe];
+    return R(MIN(x,cpu)-10,shelfY-2,fabs(x-cpu)+20,busY+24-shelfY);
+}
+static NSRect busBounds(void){
+    return NSUnionRect(linkBounds(cardReader),linkBounds(dotMatrix));
+}
+static NSString *unitNumber(int i){
+    return [NSString stringWithFormat:@"%02d",i+1];
+}
+static void unitCaption(int i,BOOL active){
+    int model=slotModel[i];
+    unsigned text=!audible(i)?phosphor.muted:active?phosphor.bright:phosphor.text;
+    NSString *name=titles[model].uppercaseString;
+    CGFloat x=keyTitle(name,P(cabinetCenter[model],captionY),textStyle(11,text,1,.3),27);
+    NSRect badge=R(round(x),captionY-8,21,16);
+    if(active)box(badge,2,phosphor.bright);
+    else{
+        [color(audible(i)?phosphor.outline:phosphor.mutedOutline) setStroke];
+        [shape(NSInsetRect(badge,.5,.5),2) stroke];
+    }
+    keyTitle(unitNumber(i),P(NSMidX(badge),NSMidY(badge)),textStyle(11,active?phosphor.field:text,1,.3),0);
+}
+
+static NSImage *raster(NSSize size,void (^paint)(CGContextRef)){
+    NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+        pixelsWide:2*size.width pixelsHigh:2*size.height bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    CGContextRef c=NSGraphicsContext.currentContext.CGContext;
+    CGContextTranslateCTM(c,0,size.height*2);
+    CGContextScaleCTM(c,2,-2);
+    paint(c);
+    [NSGraphicsContext restoreGraphicsState];
+    bitmap.size=size;
+    NSImage *image=[[NSImage alloc] initWithSize:size];
+    [image addRepresentation:bitmap];
+    return image;
 }
 @interface Panel : NSView <NSApplicationDelegate,NSMenuItemValidation>
 @end
 @implementation Panel {
     NSTimer *timer;
     int dragging, silentTicks, retryTicks;
-    float phase,levels[channels];
+    unsigned litKeys;
+    float phase[channels],levels[channels],glow[channels];
+    NSImage *grid,*unitsAtRest[channels];
+    NSString *unitHints[channels];
+    NSToolTipTag lampTip;
     CGFloat grabOffset;
     Scope scope;
-    BOOL failed, dark;
+    BOOL failed, dark, advanced, returnToCompact;
+    NSRect regularFrame, compactFrame;
+}
+-(instancetype)initWithFrame:(NSRect)frame{
+    if((self=[super initWithFrame:frame])){
+        self.clipsToBounds=YES;
+    }
+    return self;
 }
 -(BOOL)isFlipped{return YES;}
 -(BOOL)isOpaque{return YES;}
@@ -170,144 +310,258 @@ static void restoreMix(void){
     [super viewDidChangeEffectiveAppearance];
     self.needsDisplay=YES;
 }
--(void)displayScope{
-    int n=audio.selected;
-    BOOL on=audio.playing;
-    box(R(28,71,744,235),14,dark?0x565c5b:0xfffdf2);
-    box(R(28,69,744,235),14,dark?0x111312:0x84847c);
-    gradient(R(29,70,742,233),13,0x181b19,0x444540);
-    box(R(38,79,724,215),9,0x090e0b);
-    NSRect screen=R(41,82,718,209);
-    [NSGraphicsContext saveGraphicsState];
-    [shape(screen,8) addClip];
-    gradient(screen,8,0x081d18,0x103126);
-    for(int x=49;x<760;x+=18) line(x,82,x,291,0x193b30,.5);
-    for(int y=91;y<291;y+=18) line(41,y,759,y,0x193b30,.5);
+-(NSRect)activityLamp{
+    NSWindow *window=self.window;
+    NSButton *close=[window standardWindowButton:NSWindowCloseButton];
+    if(close && !(window.styleMask&NSWindowStyleMaskFullScreen)){
+        CGFloat center=NSMidY([self convertRect:close.bounds fromView:close]);
+        if(center>0 && center<42)return lampFrame(center);
+    }
+    return lampFrame(compact?28:34);
+}
+-(BOOL)working:(int)row{
+    if(!audio.playing || !audible(row))return NO;
+    if(audio.linked && !audio.solo && scope.jobRow==row+1)return YES;
+    return scope.motion[row].busy || scope.motion[row].energy>.08f;
+}
+-(void)drawUnit:(int)i{
+    int model=slotModel[i];
+    BOOL enabled=audible(i),running=audio.playing && enabled;
+    CGFloat light=running?glow[i]:0;
+    NSSize size=advanced?NSMakeSize(224,172):cabinetCanvas(model);
+    NSRect meter=channelDisplay(i);
+    CGFloat scale=advanced?.47:cabinetScale;
+    NSRect rect=advanced?R(NSMidX(meter)-112*scale,NSMinY(meter)+47-86*scale,224*scale,172*scale):cabinetFrame(model);
+    if(!light){
+        NSRect target=advanced?rect:NSIntegralRect(rect);
+        if(!unitsAtRest[i]){
+            if(advanced)unitsAtRest[i]=raster(size,^(CGContextRef c){
+                drawMachine(c,model,0,0,0);
+            });
+            else unitsAtRest[i]=raster(target.size,^(CGContextRef c){
+                CGContextTranslateCTM(c,rect.origin.x-target.origin.x,rect.origin.y-target.origin.y);
+                CGContextScaleCTM(c,scale,scale);
+                CGContextTranslateCTM(c,0,cabinetSize[model].paper);
+                drawCabinet(c,model,0,0,0,0);
+            });
+        }
+        CGFloat opacity=advanced?(enabled?.78:.23):(enabled?1:.27);
+        [unitsAtRest[i] drawInRect:target fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                          fraction:opacity respectFlipped:YES hints:nil];
+        return;
+    }
+    Motion m=scope.motion[i];
+    float angle=model==dotMatrix || model==cardReader?m.position:phase[i];
     CGContextRef c=NSGraphicsContext.currentContext.CGContext;
     CGContextSaveGState(c);
-    CGContextTranslateCTM(c,57,99);
-    BOOL current=on && scope.model==n;
-    float position=n==4?(current?scope.carriage:0):phase;
-    drawMachine(c,n,position,current?scope.energy:0);
-    CGContextRestoreGState(c);
-    line(304,105,304,268,0x36634e,1);
-    label([NSString stringWithFormat:@"UNIT  0%d",n+1],332,103,13,dim,1,1.5,0);
-    NSString *status=failed?@"ERROR":on?@"RUNNING":@"STANDBY";
-    box(R(642,108,7,7),1,on?mint:dim);
-    label(status,658,103,13,on?mint:dim,1,1,0);
-    CGContextSaveGState(c);
-    CGContextSetShadowWithColor(c,CGSizeZero,6,color(0x318357).CGColor);
-    label(titles[n],329,126,38,mint,1,-1.7,0);
-    CGContextRestoreGState(c);
-    label(specs[n],332,178,13,dim,2,1.1,0);
-    for(int j=0;j<=40;j++) line(332+j*10,238,332+j*10,238+(j%5?2:5),0x48795f,1);
-    NSBezierPath *wave=[NSBezierPath bezierPath];
-    for(int j=0;j<=800;j++){
-        float a=on && scope.model==n?scope.wave[j]:0;
-        float y=238-29*tanhf(a*8);
-        if(!j)[wave moveToPoint:P(332,y)];else [wave lineToPoint:P(332+j*.5,y)];
+    CGContextTranslateCTM(c,NSMinX(rect),NSMinY(rect));
+    CGContextScaleCTM(c,scale,scale);
+    if(advanced)CGContextSetAlpha(c,.78+.22*light);
+    CGContextSetShadowWithColor(c,CGSizeZero,advanced?7:6,[color(phosphor.glow) colorWithAlphaComponent:.85*light].CGColor);
+    CGContextBeginTransparencyLayerWithRect(c,NSInsetRect((NSRect){NSZeroPoint,size},-2,-2),NULL);
+    if(advanced)drawMachine(c,model,angle,m.energy,m.contacts);
+    else{
+        CGContextTranslateCTM(c,0,cabinetSize[model].paper);
+        drawCabinet(c,model,angle,m.energy,m.contacts,light);
     }
-    [color(0x357758) setStroke]; wave.lineWidth=3; [wave stroke];
-    [color(mint) setStroke]; wave.lineWidth=1; [wave stroke];
-    CGContextSetRGBFillColor(c,0,0,0,.13);
-    for(int y=82;y<291;y+=3) CGContextFillRect(c,R(41,y,718,1));
+    CGContextEndTransparencyLayer(c);
+    CGContextRestoreGState(c);
+}
+-(void)drawBus{
+    CGFloat cpu=cabinetCenter[mainframe];
+    line(cabinetCenter[cardReader],busY,cabinetCenter[dotMatrix],busY,phosphor.wire,1.2);
+    for(int i=0;i<channels;i++){
+        CGFloat x=cabinetCenter[slotModel[i]];
+        BOOL enabled=audible(i);
+        line(x,shelfY+6,x,busY+12,enabled?phosphor.wire:phosphor.mutedWire,1.2);
+        box(R(x-2.5,busY-2.5,5,5),2.5,enabled?phosphor.outline:phosphor.mutedOutline);
+    }
+    if(!audio.playing)return;
+    CGContextRef c=NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(c);
+    CGContextSetShadowWithColor(c,CGSizeZero,6,color(phosphor.glow).CGColor);
+    for(int i=0;i<channels;i++){
+        if(!glow[i] || !audible(i))continue;
+        CGFloat x=cabinetCenter[slotModel[i]];
+        CGContextSetAlpha(c,glow[i]);
+        if(x!=cpu && audio.linked && !audio.solo){
+            line(cpu,shelfY+6,cpu,busY,phosphor.bright,1.65);
+            line(cpu,busY,x,busY,phosphor.bright,1.65);
+            box(R(cpu-2.5,busY-2.5,5,5),2.5,phosphor.bright);
+        }
+        line(x,shelfY+6,x,busY+12,phosphor.bright,1.65);
+        box(R(x-3,busY-3,6,6),3,phosphor.bright);
+    }
+    CGContextRestoreGState(c);
+}
+-(void)displayScope:(NSRect)dirty{
+    BOOL on=audio.playing;
+    int units=0;
+    BOOL hasWork=NO;
+    for(int i=0;i<channels;i++)if(audible(i)){
+        units++;
+        if(audio.strip[i].activity && audio.strip[i].frequency)hasWork=YES;
+    }
+    NSRect screen=displayGlass(),bezel=NSInsetRect(screen,-13,-13);
+    if(!NSContainsRect(NSInsetRect(screen,8,8),dirty)){
+        box(NSOffsetRect(bezel,0,2),14,dark?0x565c5b:0xfffdf2);
+        box(bezel,14,dark?0x111312:0x84847c);
+        gradient(NSInsetRect(bezel,1,1),13,0x181b19,0x444540);
+        box(NSInsetRect(screen,-3,-3),9,0x090e0b);
+    }
+    [NSGraphicsContext saveGraphicsState];
+    [shape(screen,8) addClip];
+    if(!grid)grid=raster(screen.size,^(CGContextRef c){
+        CGContextTranslateCTM(c,-NSMinX(screen),-NSMinY(screen));
+        gradient(screen,0,phosphor.top,phosphor.bottom);
+        for(int x=50;x<959;x+=18)line(x,82,x,475,phosphor.grid,.5);
+        for(int y=91;y<475;y+=18)line(41,y,959,y,phosphor.grid,.5);
+        line(60,132,940,132,phosphor.rule,1);
+        box(R(58,shelfY,884,6),1,phosphor.mutedWire);
+        line(58,shelfY,942,shelfY,phosphor.outline,1);
+        line(64,shelfY+6,936,shelfY+6,phosphor.wire,1);
+    });
+    [grid drawInRect:screen fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+    NSString *mode=audio.linked?@"LINKED":@"MIX";
+    NSString *info=[NSString stringWithFormat:@"%@  /  %02d UNIT%@",mode,units,units==1?@"":@"S"];
+    if(!units)info=@"ALL UNITS OFF";
+    else if(audio.solo)info=[NSString stringWithFormat:@"SOLO  /  %@",titles[slotModel[audio.solo-1]].uppercaseString];
+    else if(audio.linked && on && scope.jobNumber){
+        NSString *stage=scope.jobModel>=0?stages[scope.jobModel]:@"WAIT";
+        info=[NSString stringWithFormat:@"JOB %02d  /  %@",scope.jobNumber,stage];
+    }
+    label(info,65,98,13,phosphor.text,1,1.2,0);
+    NSString *status=failed?@"ERROR":!on?@"STANDBY":!hasWork || !audio.intensity?@"IDLE":@"RUNNING";
+    box(R(842,104,7,7),1,on?phosphor.bright:phosphor.text);
+    label(status,858,99,13,on?phosphor.bright:phosphor.text,1,1,0);
+    if(NSIntersectsRect(busBounds(),dirty))[self drawBus];
+    for(int i=0;i<channels;i++){
+        int model=slotModel[i];
+        if(!NSIntersectsRect(unitBounds(model),dirty))continue;
+        if(NSMinY(dirty)<shelfY+9)[self drawUnit:i];
+        if(NSMaxY(dirty)>captionY-9)unitCaption(i,[self working:i]);
+    }
+    CGContextRef c=NSGraphicsContext.currentContext.CGContext;
+    CGContextSetRGBFillColor(c,0,0,0,.12);
+    for(int y=82;y<475;y+=3)CGContextFillRect(c,R(41,y,918,1));
     [NSGraphicsContext restoreGraphicsState];
 }
--(void)meters{
+-(void)meters:(NSRect)dirty{
     for(int i=0;i<channels;i++){
-        int y=rowY(i);
-        if(i) line(32,y-30,768,y-30,dark?0x1d2122:0xbab7ac,1);
-        box(R(264,y-19,12,38),2,0x101a16);
-        for(int j=0;j<7;j++){
-            BOOL lit=audio.playing && audio.strip[i].enabled && levels[i]>(.003f*(1<<j));
-            box(R(266,y+13-5*j,8,3),.5,lit?(j==6?0xff843e:mint):0x284639);
+        NSRect r=channelDisplay(i);
+        if(!NSIntersectsRect(NSInsetRect(r,0,-1),dirty))continue;
+        NSRect strip=meterStrip(i);
+        CGFloat x=NSMinX(r), y=NSMidY(strip);
+        BOOL live=audible(i),work=[self working:i];
+        box(NSOffsetRect(r,0,1),6,dark?0x505654:0xfffaee);
+        box(r,6,work?phosphor.bright:0x0a100e);
+        box(NSInsetRect(r,2,2),5,phosphor.field);
+        if(NSMinY(dirty)<NSMinY(strip))[self drawUnit:i];
+        label(unitNumber(i),x+10,y-8,12,live?phosphor.bright:phosphor.text,1,.3,0);
+        int bars=audio.playing && live?litBars(levels[i]):0;
+        for(int j=0;j<11;j++){
+            box(R(NSMinX(strip)+8*j,NSMinY(strip),6,NSHeight(strip)),1,j<bars?(j>=10?0xff843e:phosphor.bright):phosphor.meter);
         }
     }
 }
--(void)mixer{
-    unsigned text=dark?0xf1eee3:ink;
-    BOOL linked=audio.linked;
-    box(R(31,68,738,33),5,0x0b211b);
-    label(failed?@"ERROR":audio.playing?@"LIVE":@"IDLE",46,76,13,mint,1,1.3,0);
-    NSString *source=linked?@"IN SEQUENCE":@"SOURCE";
-    if(linked && audio.playing && scope.jobNumber){
-        NSString *stages[]={@"SEEK",@"SEEK",@"COMPUTE",@"TAPE",@"PRINT"};
-        source=[NSString stringWithFormat:@"JOB %02d  %@",scope.jobNumber,scope.jobRow?stages[scope.jobModel]:@"WAIT"];
-    }
-    label(source,119,76,13,dim,1,1,0);
-    label(@"ACTIVITY",293,76,13,dim,1,1.3,0);
-    label(@"VOLUME",467,76,13,dim,1,1.3,0);
-    label(@"L   PAN   R",638,76,13,dim,1,1.3,0);
+-(void)mixer:(NSRect)dirty{
+    [self meters:dirty];
     for(int i=0;i<channels;i++){
-        int y=rowY(i);
-        Channel *ch=&audio.strip[i];
-        BOOL enabled=ch->enabled;
-        BOOL working=linked && audio.playing && scope.jobRow==i+1 && scope.jobModel==ch->model;
-        NSPoint center=key(R(33,y-21,68,42),enabled,NO,dark);
-        box(R(center.x-23,center.y-4.5,9,9),4.5,!enabled?0x202622:working?0x69ff9f:0xff6927);
-        keyTitle(enabled?@"ON":@"OFF",P(center.x+8,center.y),textStyle(14,text,1,0),0);
-        box(R(110,y-20,143,40),5,dark?0x515655:0xfff9ea);
-        box(R(110,y-21,143,40),5,working?dim:0x101713);
-        box(R(112,y-19,139,36),4,0x102a21);
-        label(titles[ch->model],120,y-11,15,enabled?mint:dim,1,-.4,0);
-        line(229,y-3,235,y+2,dim,2);
-        line(235,y+2,241,y-3,dim,2);
+        CGFloat x=NSMinX(channelKey(i))-4;
+        if(i){
+            line(x,196,x,491,dark?0x171b1b:0xbab7ac,1);
+            line(x+1,196,x+1,491,dark?0x414647:0xfaf6e9,1);
+        }
         for(int j=0;j<rowControls;j++)fader(control(i,j),dark);
     }
-    [self meters];
-    NSPoint back=key(R(32,434,88,74),NO,NO,dark);
-    CGFloat x=keyTitle(@"Single",back,textStyle(16,text,0,0),12);
-    line(x+5,back.y-5,x,back.y,text,2);
-    line(x,back.y,x+5,back.y+5,text,2);
-    NSPoint link=key(R(125,434,95,74),linked,NO,dark);
-    indicator(link,linked,dark);
-    keyTitle(@"Link jobs",P(link.x,link.y+8),textStyle(15,text,0,0),0);
 }
--(void)single{
+-(void)unitKeys{
     unsigned text=dark?0xf1eee3:ink;
-    [self displayScope];
-    for(int j=0;j<=count;j++){
-        BOOL active=audio.selected==j;
-        NSPoint center=key(R(32+123*j,328,120,68),active,NO,dark);
-        if(j==count){
-            for(int k=0;k<3;k++) {
-                CGFloat x=center.x+10*(k-1);
-                line(x,center.y-18,x,center.y-5,text,1.5);
-                box(R(x-3,center.y-(k==1?11:16),6,4),1,0xe95722);
-            }
-        }else indicator(center,active,dark);
-        keyTitle(j==count?@"Mixer":titles[j],P(center.x,center.y+8),textStyle(15,text,0,-.3),0);
+    for(int i=0;i<channels;i++){
+        int model=slotModel[i];
+        BOOL enabled=audible(i);
+        NSPoint center=key(channelKey(i),enabled,NO,dark);
+        unsigned lamp=[self working:i] || (audio.solo && enabled)?0x69ff9f:0xff6927;
+        indicator(center,enabled?lamp:0,dark);
+        keyTitle(unitNumber(i),P(center.x-42,center.y-11.5),textStyle(11,dark?0xb8bcb6:0x605e58,1,.3),0);
+        keyTitle(titles[model],P(center.x,center.y+8),textStyle(15,text,0,-.3),0);
     }
-    fader(0,dark);
+}
+-(void)modeKeys:(unsigned)text{
+    NSPoint mode=key(compactKey(),NO,NO,dark);
+    CGFloat outer=11;
+    for(int sign=-1;sign<=1;sign+=2){
+        CGFloat x=mode.x+sign*(compact?outer:2),y=mode.y-sign*(compact?outer:2);
+        CGFloat delta=sign*(compact?-1:1);
+        line(x,y,x+delta*(outer-2),y-delta*(outer-2),text,2);
+        line(x-delta,y,x+delta*outer*.67,y,text,2);
+        line(x,y+delta,x,y-delta*outer*.67,text,2);
+    }
+    if(compact)return;
+    if(audio.solo){
+        NSPoint back=key(endSoloKey(),YES,NO,dark);
+        indicator(back,0x69ff9f,dark);
+        keyTitle(@"End solo",P(back.x,back.y+8),textStyle(14,text,0,-.25),0);
+    }
+    NSPoint mix=key(mixerKey(),advanced,NO,dark);
+    NSString *caption=advanced?@"Done":@"Mixer";
+    CGFloat iconX=mix.x,iconY=mix.y;
+    if(!audio.solo)iconX=keyTitle(caption,mix,textStyle(18,text,0,0),42)+12;
+    else{
+        keyTitle(caption,P(mix.x,mix.y+9),textStyle(14,text,0,0),0);
+        iconY-=11;
+    }
+    CGFloat pitch=10;
+    for(int k=0;k<3;k++){
+        CGFloat x=iconX+pitch*(k-1);
+        line(x,iconY-9,x,iconY+9,text,1.6);
+        box(R(x-pitch*.35,iconY-(k==1?-1:6),pitch*.7,5),1,0xe95722);
+    }
+}
+-(void)drawHeader:(NSRect)dirty{
+    NSRect lamp=[self activityLamp];
+    CGContextRef c=NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c,NSMinX(lamp),NSMinY(lamp));
+    CGContextScaleCTM(c,NSWidth(lamp)/24,NSHeight(lamp)/24);
+    if(NSIntersectsRect(dirty,lamp))drawActivityLamp(audio.playing && litKeys && !failed,dark);
+    if(NSMaxX(dirty)>NSMaxX(lamp)){
+        CGFloat vents=compact?211.5:222;
+        NSString *name=@"MAINFRAME SOUNDS";
+        NSDictionary *style=textStyle(15,dark?0xf1eee3:ink,1,1.2);
+        [name drawAtPoint:P(vents-(compact?20:30)-[name sizeWithAttributes:style].width,3.5) withAttributes:style];
+        for(int j=0;j<(compact?7:19);j++){
+            box(R(vents+j*8.5,1.5,4.5,24),2,dark?0x565c5b:0xfffdf2);
+            box(R(vents+j*8.5,0,4.5,24),2,dark?0x101213:0x373932);
+        }
+    }
+    CGContextRestoreGState(c);
 }
 -(void)drawRect:(NSRect)dirty{
     dark=isDark(self);
     unsigned text=dark?0xf1eee3:ink;
-    if(!audio.mixing && NSContainsRect(R(40,81,720,211),dirty)){ [self displayScope]; return; }
+    if(!compact && !advanced && NSContainsRect(NSInsetRect(displayGlass(),-1,-1),dirty)){ [self displayScope:dirty]; return; }
     faceplate(self.bounds,dark);
-    if(audio.mixing && NSContainsRect(R(262,108,16,280),dirty)){ [self meters]; return; }
-    CGFloat logo=(self.window.styleMask&NSWindowStyleMaskFullScreen)?34:110;
-    for(int j=0;j<4;j++){
-        float x=logo+j*8;
-        line(x,45,x+10,21,0xe95722,5.5);
+    if(NSMinY(dirty)<60)[self drawHeader:dirty];
+    if(NSMaxY(dirty)<60)return;
+    if(advanced && NSContainsRect(R(29,67,942,122),dirty)){ [self meters:dirty]; return; }
+    if(NSContainsRect(NSUnionRect(channelKey(0),channelKey(channels-1)),dirty)){ [self unitKeys]; return; }
+    if(!compact){
+        if(advanced)[self mixer:dirty];else [self displayScope:dirty];
+        [self unitKeys];
+        line(31,599,969,599,dark?0x151818:0xaaa89d,1);
+        line(31,600,969,600,dark?0x484c4d:0xfbf8eb,1);
     }
-    label(@"Machine Noise",logo+48,16,27,text,0,-1,0);
-    label(@"MN–05",529,25,15,text,1,1.2,0);
-    for(int j=0;j<19;j++){
-        box(R(610+j*8.5,23,4.5,24),2,dark?0x565c5b:0xfffdf2);
-        box(R(610+j*8.5,21.5,4.5,24),2,dark?0x101213:0x373932);
-    }
-    if(audio.mixing) [self mixer]; else [self single];
-    line(31,415,769,415,dark?0x151818:0xaaa89d,1);
-    line(31,416,769,416,dark?0x484c4d:0xfbf8eb,1);
-    fader(1,dark); fader(2,dark);
+    [self modeKeys:text];
+    for(int i=firstControl();i<globalControls;i++)fader(i,dark);
     BOOL on=audio.playing;
-    NSPoint center=key(R(570,434,200,74),on,YES,dark);
-    CGFloat x=keyTitle(on?@"STOP":@"START",center,textStyle(21,ink,0,.6),27);
-    if(on) box(R(x,center.y-8,16,16),1,ink);
+    NSPoint center=key(powerKey(),on,YES,dark);
+    CGFloat size=compact?11:16;
+    CGFloat x=keyTitle(on?@"STOP":@"START",center,textStyle(compact?15:21,ink,0,compact?.15:.6),compact?17:27);
+    if(on) box(R(x,center.y-size/2,size,size),1,ink);
     else{
         NSBezierPath *play=[NSBezierPath bezierPath];
-        [play moveToPoint:P(x,center.y-10)]; [play lineToPoint:P(x+16,center.y)]; [play lineToPoint:P(x,center.y+10)];
+        [play moveToPoint:P(x,center.y-size*.625)]; [play lineToPoint:P(x+size,center.y)]; [play lineToPoint:P(x,center.y+size*.625)];
         [play closePath]; [color(ink) setFill]; [play fill];
     }
 }
@@ -333,8 +587,11 @@ static void restoreMix(void){
     if(!audio.playing && (!audio.queue || (!audio.click && audio.quiet))){
         shutdownAudio();
         [timer invalidate]; timer=nil;
-        phase=0;
+        memset(phase,0,sizeof phase);
         memset(levels,0,sizeof levels);
+        memset(glow,0,sizeof glow);
+        litKeys=0;
+        memset(&scope,0,sizeof scope);
         self.needsDisplay=YES;
         return;
     }
@@ -343,19 +600,43 @@ static void restoreMix(void){
         return;
     }
     if(!audio.playing || !(self.window.occlusionState & NSWindowOcclusionStateVisible))return;
-    int lastRow=scope.jobRow,lastNumber=scope.jobNumber;
+    [self refreshScope];
+}
+-(void)refreshScope{
+    int number=scope.jobNumber,model=scope.jobModel;
     os_unfair_lock_lock(&audio.lock);
     scope=audio.scope;
     os_unfair_lock_unlock(&audio.lock);
-    if(audio.mixing){
-        for(int i=0;i<channels;i++)levels[i]=fmaxf(scope.peaks[i],levels[i]*.82f);
-        if(audio.linked && (scope.jobRow!=lastRow || scope.jobNumber!=lastNumber))
-            [self setNeedsDisplayInRect:R(31,68,245,325)];
-        else [self setNeedsDisplayInRect:R(264,110,12,276)];
-        return;
+    unsigned lights=0;
+    for(int i=0;i<channels;i++){
+        BOOL working=[self working:i];
+        if(working)lights|=1u<<i;
+        if(compact)continue;
+        float previous=levels[i];
+        levels[i]=fmaxf(scope.peaks[i],previous*.82f);
+        if((litKeys^lights)&(1u<<i))[self setNeedsDisplayInRect:channelKey(i)];
+        if(!working && glow[i]==0){
+            if(advanced && litBars(previous)!=litBars(levels[i]))[self setNeedsDisplayInRect:meterStrip(i)];
+            continue;
+        }
+        float lastGlow=glow[i];
+        glow[i]+=(working-glow[i])*(working?.56f:.32f);
+        if(glow[i]<.02f)glow[i]=0;
+        if(glow[i]>.99f)glow[i]=1;
+        Motion m=scope.motion[i];
+        phase[i]=fmodf(phase[i]+.32f*(m.model==tapeUnit?m.energy:m.speed),2*M_PI);
+        if(advanced)[self setNeedsDisplayInRect:channelDisplay(i)];
+        else{
+            int model=slotModel[i];
+            [self setNeedsDisplayInRect:unitBounds(model)];
+            if(model!=mainframe && glow[i]!=lastGlow && audio.linked && !audio.solo)
+                [self setNeedsDisplayInRect:linkBounds(model)];
+        }
     }
-    if(scope.model!=4) phase=fmodf(phase+.32f*(scope.model==3?scope.energy:scope.speed),2*M_PI);
-    [self setNeedsDisplayInRect:R(41,82,718,209)];
+    if((litKeys!=0)!=(lights!=0))[self setNeedsDisplayInRect:[self activityLamp]];
+    litKeys=lights;
+    if(!compact && !advanced && (number!=scope.jobNumber || model!=scope.jobModel))
+        [self setNeedsDisplayInRect:jobLabel()];
 }
 -(void)sound:(int)kind{
     if(![NSUserDefaults.standardUserDefaults boolForKey:@"MuteControls"] && audio.volume>0) audio.click=kind;
@@ -373,18 +654,49 @@ static void restoreMix(void){
 }
 -(void)toggle{
     audio.playing=!audio.playing;
+    if(!audio.playing){
+        litKeys=0;
+        scope.jobRow=scope.jobNumber=0;
+    }
     [self sound:2];
 }
--(void)select:(int)n{
-    if(n<count) audio.selected=n;
-    audio.mixing=n==count;
-    dragging=0;
+-(void)updateLampTip{
+    if(lampTip)[self removeToolTip:lampTip];
+    lampTip=[self addToolTipRect:[self activityLamp] owner:@"Lights up while a component is working." userData:NULL];
+}
+-(void)updateHelp{
     [self removeAllToolTips];
-    if(audio.mixing){
-        [self addToolTipRect:R(125,434,95,74) owner:@"Link jobs (L) makes enabled machines take turns computing, seeking and printing. Switch it off to let them work independently." userData:NULL];
-        [self addToolTipRect:R(636,106,134,290) owner:@"Drag left or right to position a machine. Double-click its fader to center it." userData:NULL];
+    lampTip=0;
+    [self updateLampTip];
+    [self addToolTipRect:compactKey() owner:compact?@"Show the mainframe display (⇧⌘M).":@"Switch to compact mode (⇧⌘M)." userData:NULL];
+    if(compact)return;
+    if(audio.solo)[self addToolTipRect:endSoloKey() owner:@"Restore the full mix (Esc)." userData:NULL];
+    [self addToolTipRect:mixerKey() owner:advanced?(returnToCompact?@"Return to compact mode (M).":@"Return to the mainframe display (M)."):@"Adjust frequency, activity, volume and stereo position for each unit (M)." userData:NULL];
+    [self addToolTipRect:NSInsetRect(track(intensityControl),-15,-21) owner:@"Raise intensity for longer bursts and shorter pauses. Zero keeps only the idle hum." userData:NULL];
+    for(int i=0;i<channels;i++){
+        unitHints[i]=[NSString stringWithFormat:@"%@. %@",titles[slotModel[i]],audio.solo?@"Click the lit unit to end solo.":@"Click to switch on or off. Option-click to solo."];
+        [self addToolTipRect:channelKey(i) owner:unitHints[i] userData:NULL];
+        if(advanced){
+            [self addToolTipRect:NSInsetRect(track(control(i,rowFrequency)),-15,-18) owner:@"How often this unit works. At 10% it joins about one in ten linked jobs. Zero keeps it idle." userData:NULL];
+            [self addToolTipRect:NSInsetRect(track(control(i,rowActivity)),-15,-18) owner:@"How busy this unit gets when it works. Zero keeps it idle." userData:NULL];
+            [self addToolTipRect:NSInsetRect(track(control(i,rowPan)),-15,-18) owner:@"Drag to position this unit. Double-click to center it." userData:NULL];
+        }
     }
-    [self sound:1];
+}
+-(void)viewDidMoveToWindow{
+    [super viewDidMoveToWindow];
+    if(self.window)[self updateHelp];
+}
+-(void)solo:(int)row{
+    audio.solo=audio.solo==row+1?0:row+1;
+    scope.jobNumber=scope.jobRow=0;
+    [self updateHelp];
+    [self sound:2];
+}
+-(void)switchUnit:(int)row{
+    audio.strip[row].enabled=!audio.strip[row].enabled;
+    storeMix();
+    [self sound:2];
 }
 -(void)toggleJobs:(id)sender{
     audio.linked=!audio.linked;
@@ -393,42 +705,93 @@ static void restoreMix(void){
     [self sound:2];
 }
 -(BOOL)validateMenuItem:(NSMenuItem*)item{
-    if(item.action==@selector(toggleMixer:)){
-        item.state=audio.mixing;
+    if(item.action==@selector(selectPhosphor:)){
+        item.state=item.tag==amber;
         return YES;
     }
-    if(item.action==@selector(toggleJobs:)) item.state=audio.linked;
-    return item.action==@selector(toggleSounds:) || audio.mixing;
+    if(item.action==@selector(toggleCompact:)){
+        item.state=compact;
+        return YES;
+    }
+    if(item.action==@selector(toggleMixer:)){
+        item.state=advanced;
+        return YES;
+    }
+    if(item.action==@selector(toggleJobs:)){
+        item.state=audio.linked;
+        return !audio.solo;
+    }
+    return YES;
 }
--(void)toggleMixer:(id)sender{[self select:audio.mixing?audio.selected:count];}
+-(void)rememberFrame{
+    if(compact)compactFrame=self.window.frame;
+    else regularFrame=self.window.frame;
+}
+-(void)resizeForMode{
+    NSWindow *window=self.window;
+    NSRect visible=(window.screen ?: NSScreen.mainScreen).visibleFrame;
+    NSRect frame=compact?compactFrame:regularFrame;
+    if(NSIsEmptyRect(frame) || NSWidth(frame)>NSWidth(visible) || NSHeight(frame)>NSHeight(visible)){
+        frame.size=panelSize(visible.size);
+        frame.origin=P(NSMinX(window.frame),NSMaxY(window.frame)-NSHeight(frame));
+    }
+    frame.origin.x=MAX(NSMinX(visible),MIN(NSMaxX(visible)-NSWidth(frame),NSMinX(frame)));
+    frame.origin.y=MAX(NSMinY(visible),MIN(NSMaxY(visible)-NSHeight(frame),NSMinY(frame)));
+    configureWindow(window);
+    [window setFrame:frame display:NO];
+    self.superview.needsLayout=YES;
+    [self.superview layoutSubtreeIfNeeded];
+}
+-(void)clearDisplayCache{
+    grid=nil;
+    for(int i=0;i<channels;i++)unitsAtRest[i]=nil;
+}
+-(void)selectPhosphor:(NSMenuItem*)sender{
+    amber=sender.tag!=0;
+    [NSUserDefaults.standardUserDefaults setBool:amber forKey:@"AmberDisplay"];
+    [self clearDisplayCache];
+    [self sound:1];
+}
+-(void)setCompactLayout:(BOOL)next{
+    if(compact==next)return;
+    BOOL full=(self.window.styleMask&NSWindowStyleMaskFullScreen)!=0;
+    if(self.window && !full)[self rememberFrame];
+    compact=next;
+    memset(glow,0,sizeof glow);
+    if(compact){
+        [self clearDisplayCache];
+        memset(levels,0,sizeof levels);
+    }else if(audio.playing)[self refreshScope];
+    if(!self.window){
+        self.frame=panelBounds();
+        self.bounds=panelBounds();
+    }else if(full){
+        self.superview.needsLayout=YES;
+        [self.superview layoutSubtreeIfNeeded];
+    }else [self resizeForMode];
+}
+-(void)toggleCompact:(id)sender{
+    [self finishDrag];
+    advanced=returnToCompact=NO;
+    [self setCompactLayout:!compact];
+    [NSUserDefaults.standardUserDefaults setBool:compact forKey:@"CompactMode"];
+    [self updateHelp];
+    [self sound:1];
+}
+-(void)toggleMixer:(id)sender{
+    [self finishDrag];
+    advanced=!advanced;
+    [self clearDisplayCache];
+    if(advanced)returnToCompact=compact;
+    [self setCompactLayout:!advanced && returnToCompact];
+    [self updateHelp];
+    [self sound:1];
+}
 -(void)positionChannels:(NSMenuItem*)item{
-    const int positions[]={-55,55,26,-26,0};
-    int slot=0;
-    BOOL centerUsed=NO;
-    for(int i=0;i<channels;i++){
-        Channel *ch=&audio.strip[i];
-        BOOL center=ch->model==2 && !centerUsed;
-        ch->pan=(!item.tag || center)?0:positions[slot++];
-        if(center)centerUsed=YES;
-    }
+    const int positions[channels]={0,-55,55,26,-26,-74,74};
+    for(int i=0;i<channels;i++)audio.strip[i].pan=item.tag?positions[i]:0;
     storeMix();
     [self sound:1];
-}
--(void)assign:(NSMenuItem*)item{
-    audio.strip[item.tag/count].model=item.tag%count;
-    [self sound:1];
-    storeMix();
-}
--(void)choose:(int)i{
-    NSMenu *menu=[NSMenu new];
-    for(int j=0;j<count;j++){
-        NSMenuItem *item=[menu addItemWithTitle:titles[j] action:@selector(assign:) keyEquivalent:@""];
-        item.tag=i*count+j;
-        item.target=self;
-        item.state=audio.strip[i].model==j;
-    }
-    [self sound:1];
-    [menu popUpMenuPositioningItem:nil atLocation:P(110,rowY(i)+19) inView:self];
 }
 -(void)mouseDragged:(NSEvent*)e{
     if(!dragging)return;
@@ -441,34 +804,31 @@ static void restoreMix(void){
     if(old/10!=setting(i)/10) [self sound:3];
     self.needsDisplay=YES;
 }
--(void)mouseUp:(NSEvent*)e{
-    if(dragging>3)storeMix();
+-(void)finishDrag{
+    if(dragging>globalControls)storeMix();
+    if(dragging==intensityControl+1)[NSUserDefaults.standardUserDefaults setInteger:setting(intensityControl) forKey:@"Intensity"];
     dragging=0;
 }
+-(void)mouseUp:(NSEvent*)e{[self finishDrag];}
 -(void)mouseDown:(NSEvent*)e{
     NSPoint p=[self convertPoint:e.locationInWindow fromView:nil];
-    if(p.y<68){ [self.window performWindowDragWithEvent:e]; return; }
-    if(NSPointInRect(p,R(570,434,200,74))){ [self toggle]; return; }
-    if(audio.mixing){
-        if(NSPointInRect(p,R(32,434,88,74))){ [self select:audio.selected]; return; }
-        if(NSPointInRect(p,R(125,434,95,74))){ [self toggleJobs:nil]; return; }
+    if(p.y<(compact?NSMinY(compactKey()):68)){ [self.window performWindowDragWithEvent:e]; return; }
+    if(NSPointInRect(p,powerKey())){ [self toggle]; return; }
+    if(NSPointInRect(p,compactKey())){ [self toggleCompact:nil]; return; }
+    if(!compact){
+        if(NSPointInRect(p,mixerKey())){ [self toggleMixer:nil]; return; }
+        if(audio.solo && NSPointInRect(p,endSoloKey())){ [self solo:-1]; return; }
         for(int i=0;i<channels;i++){
-            int y=rowY(i);
-            if(NSPointInRect(p,R(33,y-21,68,42))){
-                audio.strip[i].enabled=!audio.strip[i].enabled;
-                [self sound:2];
-                storeMix();
+            if(NSPointInRect(p,channelKey(i))){
+                if(audio.solo || (e.modifierFlags & NSEventModifierFlagOption))[self solo:i];
+                else [self switchUnit:i];
                 return;
             }
-            if(NSPointInRect(p,R(110,y-21,143,40))){ [self choose:i]; return; }
         }
-    }else if(NSPointInRect(p,R(31,328,738,68))){
-        [self select:(int)(p.x-31)/123];
-        return;
     }
-    for(int i=audio.mixing?1:0;i<(audio.mixing?control(channels,0):3);i++){
+    for(int i=firstControl();i<(advanced?control(channels,0):globalControls);i++){
         NSRect r=track(i);
-        if(NSPointInRect(p,NSInsetRect(r,-16,-23))){
+        if(NSPointInRect(p,NSInsetRect(r,-16,-21))){
             if(isPan(i) && e.clickCount==2){
                 adjust(i,0);
                 [self sound:3];
@@ -476,7 +836,7 @@ static void restoreMix(void){
                 return;
             }
             CGFloat offset=p.x-thumb(i,r);
-            grabOffset=fabs(offset)<=13?offset:0;
+            grabOffset=fabs(offset)<=(i<globalControls?13:10)?offset:0;
             dragging=i+1;
             [self mouseDragged:e];
             return;
@@ -487,13 +847,22 @@ static void restoreMix(void){
     if(!e.charactersIgnoringModifiers.length)return;
     unichar k=[e.charactersIgnoringModifiers characterAtIndex:0];
     if(k==' '){if(!e.isARepeat)[self toggle];}
-    else if(k>='1' && k<='5') [self select:k-'1'];
+    else if(k>='1' && k<'1'+channels){if(!e.isARepeat)[self solo:k-'1'];}
     else if(k=='m'){if(!e.isARepeat)[self toggleMixer:nil];}
-    else if(k=='l' && audio.mixing){if(!e.isARepeat)[self toggleJobs:nil];}
+    else if(k=='c'){if(!e.isARepeat)[self toggleCompact:nil];}
+    else if(k=='l' && !audio.solo){if(!e.isARepeat)[self toggleJobs:nil];}
+    else if(k==27 && audio.solo)[self solo:-1];
+    else if(k==27 && advanced)[self toggleMixer:nil];
     else if(k==NSLeftArrowFunctionKey||k==NSRightArrowFunctionKey){
-        if(!audio.mixing){ adjust(0,setting(0)+(k==NSLeftArrowFunctionKey?-5:5)); [self sound:3]; }
+        if(audio.solo){
+            int i=control(audio.solo-1,rowActivity);
+            adjust(i,setting(i)+(k==NSLeftArrowFunctionKey?-5:5));
+            storeMix();
+            [self sound:3];
+        }
     }else if(k==NSDownArrowFunctionKey||k==NSUpArrowFunctionKey){
-        adjust(2,setting(2)+(k==NSDownArrowFunctionKey?-5:5)); [self sound:3];
+        adjust(masterControl,setting(masterControl)+(k==NSDownArrowFunctionKey?-5:5));
+        [self sound:3];
     }else [super keyDown:e];
 }
 @end
@@ -505,39 +874,47 @@ static NSRect fittedPanel(NSSize size,BOOL fullscreen,NSEdgeInsets safe){
         x=MAX(margin,MAX(safe.left,safe.right));
         y=MAX(margin,MAX(safe.top,safe.bottom));
     }
-    CGFloat scale=MIN((size.width-2*x)/800,(size.height-2*y)/536);
-    return R((size.width-800*scale)/2,(size.height-536*scale)/2,800*scale,536*scale);
+    NSSize panel=panelBounds().size;
+    CGFloat scale=MIN((size.width-2*x)/panel.width,(size.height-2*y)/panel.height);
+    return R((size.width-panel.width*scale)/2,(size.height-panel.height*scale)/2,panel.width*scale,panel.height*scale);
 }
 static void rackHandle(CGFloat x,BOOL dark){
     for(int j=0;j<2;j++){
-        CGFloat y=j?503:33;
+        CGFloat y=j?panelHeight-33:33;
         box(R(x-7,y-6,14,14),7,dark?0x494f50:0xfffcf0);
         box(R(x-7,y-7,14,14),7,dark?0x151819:0x77786f);
         gradient(R(x-5.5,y-5.5,11,11),5.5,dark?0x656b6d:0xd4d1c6,dark?0x383c3d:0x989990);
         line(x-2.5,y+2.5,x+2.5,y-2.5,dark?0x181b1b:0x5c5c56,1.6);
     }
-    box(R(x-16,102,32,335),9,dark?0x545959:0xfffbee);
-    box(R(x-16,100,32,335),9,dark?0x0d1010:0x656660);
-    gradient(R(x-14,102,28,330),7,0x151819,0x373a39);
-    box(R(x-10,109,20,317),6,0x090b0c);
-    gradient(R(x-10,106,20,315),6,0x585c5c,0x252728);
-    box(R(x-9,109,18,307),5,0x343839);
-    line(x-7,117,x-7,408,0x46494a,1);
+    box(R(x-16,122,32,479),9,dark?0x545959:0xfffbee);
+    box(R(x-16,120,32,479),9,dark?0x0d1010:0x656660);
+    gradient(R(x-14,122,28,474),7,0x151819,0x373a39);
+    box(R(x-10,129,20,461),6,0x090b0c);
+    gradient(R(x-10,126,20,459),6,0x585c5c,0x252728);
+    box(R(x-9,129,18,451),5,0x343839);
+    line(x-7,137,x-7,572,0x46494a,1);
 }
 @interface Cabinet : NSView <NSWindowDelegate>
 @end
 @implementation Cabinet
 -(BOOL)isFlipped{return YES;}
 -(BOOL)isOpaque{return YES;}
+-(void)windowWillEnterFullScreen:(NSNotification*)note{
+    [(Panel *)self.subviews.firstObject rememberFrame];
+}
+-(void)windowDidExitFullScreen:(NSNotification*)note{
+    [(Panel *)self.subviews.firstObject resizeForMode];
+}
 -(NSApplicationPresentationOptions)window:(NSWindow*)window willUseFullScreenPresentationOptions:(NSApplicationPresentationOptions)options{
     return options|NSApplicationPresentationAutoHideToolbar;
 }
 -(void)layout{
     [super layout];
-    NSView *panel=self.subviews.firstObject;
+    Panel *panel=(Panel *)self.subviews.firstObject;
     BOOL full=(self.window.styleMask&NSWindowStyleMaskFullScreen)!=0;
     panel.frame=fittedPanel(self.bounds.size,full,self.safeAreaInsets);
-    panel.bounds=R(0,0,800,536);
+    panel.bounds=panelBounds();
+    [panel updateLampTip];
     panel.needsDisplay=YES;
     self.needsDisplay=YES;
 }
@@ -549,7 +926,8 @@ static void rackHandle(CGFloat x,BOOL dark){
     NSRect frame=self.subviews.firstObject.frame;
     BOOL dark=isDark(self);
     faceplate(frame,dark);
-    CGFloat scale=NSWidth(frame)/800;
+    if(compact)return;
+    CGFloat scale=NSWidth(frame)/panelWidth;
     if(scale<=0 || NSMinX(frame)<55*scale)return;
     [NSGraphicsContext saveGraphicsState];
     CGContextRef context=NSGraphicsContext.currentContext.CGContext;
@@ -557,7 +935,7 @@ static void rackHandle(CGFloat x,BOOL dark){
     CGContextScaleCTM(context,scale,scale);
     CGFloat inset=MIN(60,NSMinX(frame)*.5/scale);
     rackHandle(-inset,dark);
-    rackHandle(800+inset,dark);
+    rackHandle(panelWidth+inset,dark);
     [NSGraphicsContext restoreGraphicsState];
 }
 @end
@@ -593,30 +971,23 @@ static void applyTheme(NSInteger theme){
 int main(int argc,const char *argv[]){
     @autoreleasepool {
         seedBanks();
-        restoreMix();
+        NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+        restoreMix([prefs arrayForKey:@"MixerRows"],[prefs objectForKey:@"LinkedJobs"]);
+        compact=[prefs boolForKey:@"CompactMode"];
+        amber=[prefs boolForKey:@"AmberDisplay"];
+        if([prefs objectForKey:@"Intensity"])adjust(intensityControl,(int)[prefs integerForKey:@"Intensity"]);
         NSApplication *app=[NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
-        app.applicationIconImage=[NSImage imageWithSize:NSMakeSize(128,128) flipped:YES drawingHandler:^BOOL(NSRect r){
-            gradient(R(9,9,110,110),24,0xf4f0e3,0xbebaaa);
-            box(R(17,18,94,71),13,ink);
-            box(R(20,21,88,65),10,0x0b211b);
-            for(int i=0;i<4;i++) line(36+i*13,72,52+i*13,35,mint,9);
-            for(int i=0;i<8;i++) box(R(25+i*6,96,3,13),1.5,ink);
-            box(R(81,95,23,15),3,0x80361e);
-            box(R(81,95,23,12),3,0xff6927);
-            return YES;
-        }];
-        NSRect bounds=R(0,0,800,536);
+        NSRect bounds=NSZeroRect;
+        bounds.size=panelSize(NSScreen.mainScreen.visibleFrame.size);
         Panel *panel=[[Panel alloc] initWithFrame:bounds];
-        panel.clipsToBounds=YES;
         app.delegate=panel;
         NSWindow *window=[[NSWindow alloc] initWithContentRect:bounds styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskResizable|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
-        window.title=@"Machine Noise";
+        window.title=@"Mainframe Sounds";
         window.titleVisibility=NSWindowTitleHidden;
         window.titlebarAppearsTransparent=YES;
         window.releasedWhenClosed=NO;
-        window.contentMinSize=NSMakeSize(640,428.8);
-        window.contentAspectRatio=bounds.size;
+        configureWindow(window);
         window.toolbar=[[NSToolbar alloc] initWithIdentifier:@"WindowControls"];
         window.toolbarStyle=NSWindowToolbarStyleUnified;
         window.titlebarSeparatorStyle=NSTitlebarSeparatorStyleNone;
@@ -624,12 +995,26 @@ int main(int argc,const char *argv[]){
         window.contentView=cabinet;
         window.delegate=cabinet;
         [window.contentView addSubview:panel];
+        panel.bounds=panelBounds();
         [window makeFirstResponder:panel];
         [window center];
         NSMenu *menu=[NSMenu new];
         NSMenu *mainMenu=[NSMenu new];
         [mainMenu addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu=menu;
-        [mainMenu addItemWithTitle:@"Appearance" action:nil keyEquivalent:@""].submenu=[ThemeMenu new];
+        NSMenu *appearance=[ThemeMenu new];
+        [mainMenu addItemWithTitle:@"Appearance" action:nil keyEquivalent:@""].submenu=appearance;
+        [appearance addItem:NSMenuItem.separatorItem];
+        NSMenu *display=[[NSMenu alloc] initWithTitle:@"Display Color"];
+        [appearance addItemWithTitle:display.title action:nil keyEquivalent:@""].submenu=display;
+        for(NSString *name in @[@"Green",@"Amber"]){
+            NSMenuItem *choice=[display addItemWithTitle:name action:@selector(selectPhosphor:) keyEquivalent:@""];
+            choice.tag=display.numberOfItems-1;
+            choice.target=panel;
+            choice.state=choice.tag==amber;
+        }
+        [appearance addItem:NSMenuItem.separatorItem];
+        NSMenuItem *mode=[appearance addItemWithTitle:@"Compact Mode" action:@selector(toggleCompact:) keyEquivalent:@"M"];
+        mode.target=panel;
         NSMenu *mixer=[NSMenu new];
         [mainMenu addItemWithTitle:@"Mixer" action:nil keyEquivalent:@""].submenu=mixer;
         [mixer addItemWithTitle:@"Show Mixer" action:@selector(toggleMixer:) keyEquivalent:@"m"].keyEquivalentModifierMask=0;
@@ -644,7 +1029,7 @@ int main(int argc,const char *argv[]){
         [menu addItem:NSMenuItem.separatorItem];
         [menu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
         [menu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
-        [menu addItemWithTitle:@"Quit Machine Noise" action:@selector(terminate:) keyEquivalent:@"q"];
+        [menu addItemWithTitle:@"Quit Mainframe Sounds" action:@selector(terminate:) keyEquivalent:@"q"];
         app.mainMenu=mainMenu;
         [window makeKeyAndOrderFront:nil];
         [app activateIgnoringOtherApps:YES];

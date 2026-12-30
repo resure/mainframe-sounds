@@ -55,7 +55,7 @@ static const char *exerciseQueue(Panel *panel){
 int main(void){
     @autoreleasepool {
         [NSApplication sharedApplication];
-        Panel *panel=[[Panel alloc] initWithFrame:R(0,0,800,536)];
+        Panel *panel=[[Panel alloc] initWithFrame:panelBounds()];
         const char *error=exerciseQueue(panel);
         shutdownAudio();
         if(error){

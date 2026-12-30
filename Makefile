@@ -1,18 +1,37 @@
-APP = Machine Noise.app
-BIN = Machine Noise.app/Contents/MacOS/MachineNoise
-FLAGS = -Os -fobjc-arc -Wall -Wextra -Wno-unused-parameter -framework Cocoa -framework AudioToolbox -fno-modules
+APP = Mainframe Sounds.app
+BIN = $(APP)/Contents/MacOS/MainframeSounds
+MIN_OS := $(shell /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" Info.plist)
+FLAGS = -mmacosx-version-min=$(MIN_OS) -Os -fobjc-arc -Wall -Wextra -Wno-unused-parameter -framework Cocoa -framework AudioToolbox -fno-modules
+SOURCES = main.m engine.h jobs.h controls.h drives.h machines.h cards.h relays.h art.h cabinets.h Info.plist Makefile
 
 .PHONY: all run
-all: Machine\ Noise.app/Contents/MacOS/MachineNoise
+all: Mainframe\ Sounds.app/Contents/MacOS/MainframeSounds
 
-Machine\ Noise.app/Contents/MacOS/MachineNoise: main.m engine.h jobs.h controls.h drives.h machines.h art.h Info.plist
-	mkdir -p "$(APP)/Contents/MacOS"
+Mainframe\ Sounds.app/Contents/MacOS/MainframeSounds: $(SOURCES) .build/Mainframe.icns
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp Info.plist "$(APP)/Contents/"
+	cp .build/Mainframe.icns "$(APP)/Contents/Resources/"
 	clang $(FLAGS) main.m -o "$(BIN)"
 	codesign --force -s - "$(APP)"
 
+.build/Mainframe.icns: icon.m
+	mkdir -p .build/Mainframe.iconset
+	clang -Os -fobjc-arc -framework Cocoa icon.m -o .build/icon
+	.build/icon .build/Mainframe.iconset
+	iconutil -c icns .build/Mainframe.iconset -o $@
+
 run: all
 	open "$(APP)"
+
+.PHONY: universal release
+universal: .build/MainframeSounds .build/Mainframe.icns
+
+.build/MainframeSounds: $(SOURCES)
+	mkdir -p .build
+	clang $(FLAGS) -arch arm64 -arch x86_64 main.m -o $@
+
+release: test universal
+	sh scripts/notarize.sh
 
 .PHONY: test
 test:

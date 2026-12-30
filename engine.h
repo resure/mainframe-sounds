@@ -4,24 +4,46 @@
 #include <os/lock.h>
 #include "drives.h"
 #include "machines.h"
+#include "cards.h"
+#include "relays.h"
 #include "controls.h"
 
-enum { frames = 1024, count = 5, channels = 5 };
+enum { winchester, scsiDrive, mainframe, tapeUnit, dotMatrix, cardReader, relayComputer, count };
+enum { frames = 1024, channels = count };
+static const int slotModel[channels]={mainframe,winchester,scsiDrive,dotMatrix,tapeUnit,cardReader,relayComputer};
+
+static int slotForModel(int model){
+    for(int i=0;i<channels;i++)if(slotModel[i]==model)return i;
+    return -1;
+}
+
 typedef struct {
-    float wave[frames], energy, speed, carriage, peaks[channels];
-    int model, jobNumber, jobRow, jobModel;
+    int model;
+    float energy, speed, position;
+    uint32_t contacts;
+    bool busy;
+} Motion;
+
+typedef struct {
+    float peaks[channels];
+    Motion motion[channels];
+    int jobNumber, jobRow, jobModel;
 } Scope;
 
 typedef struct {
-    atomic_int model, activity, volume;
+    atomic_int activity, volume;
     atomic_bool enabled;
-    atomic_int pan;
+    atomic_int pan, frequency;
 } Channel;
 
 typedef struct {
-    Drive drives[2];
-    Machine machines[3];
-    float gain[count], speed[count], level, activity, pan;
+    union {
+        Drive drive;
+        Machine machine;
+        CardReader reader;
+        RelayComputer relays;
+    };
+    float gain, speed, level, activity, pan;
 } Bank;
 
 typedef struct { float left, right; } Stereo;
@@ -29,65 +51,89 @@ typedef struct { float left, right; } Stereo;
 
 static struct {
     AudioQueueRef queue;
-    atomic_int selected, load, volume, fan, click;
-    atomic_bool playing, quiet, mixing, linked, queueError, refilled;
+    atomic_int solo, volume, fan, click, intensity;
+    atomic_bool playing, quiet, linked, queueError, refilled;
     os_unfair_lock lock;
     Scope scope;
     Channel strip[channels];
-    Bank banks[channels+1];
+    Bank banks[channels];
     ControlSound control;
     Jobs jobs;
     int tail;
     float level, airflow;
 } audio = {
-    .fan=18,.volume=35,.load=55,.quiet=true,.lock=OS_UNFAIR_LOCK_INIT,
-    .strip={{2,65,94,true,0},{0,42,62,true,-55},{1,26,48,true,55},{4,10,56,true,26},{3,38,65,false,-26}}
+    .fan=18,.volume=35,.intensity=50,.quiet=true,.linked=true,.lock=OS_UNFAIR_LOCK_INIT,
+    .strip={{65,94,true,0,100},{42,62,true,-55,85},{26,48,true,55,65},{10,56,true,26,10},
+            {38,65,false,-26,30},{44,68,true,-36,60},{58,72,true,36,70}}
 };
 
 static void seedBanks(void){
     audio.jobs.rng=arc4random();
-    for(int b=0;b<=channels;b++){
-        Bank *bank=&audio.banks[b];
-        for(int i=0;i<2;i++){
-            bank->drives[i].rng=arc4random()|1u;
-            bank->drives[i].spindle=bank->drives[i].rng/4294967296.f;
-        }
-        for(int i=0;i<3;i++){
-            bank->machines[i].rng=arc4random()|1u;
-            bank->machines[i].fan=bank->machines[i].rng/4294967296.f;
+    for(int i=0;i<channels;i++){
+        Bank *bank=&audio.banks[i];
+        int model=slotModel[i];
+        uint32_t seed=arc4random()|1u;
+        if(model==cardReader)bank->reader.rng=seed;
+        else if(model==relayComputer)bank->relays.rng=seed;
+        else if(model<mainframe){
+            bank->drive.rng=seed;
+            bank->drive.spindle=seed/4294967296.f;
+        }else{
+            bank->machine.rng=seed;
+            bank->machine.fan=seed/4294967296.f;
         }
     }
 }
 
-static bool mixBank(Bank *bank,Input input,bool linked,const float *air,Stereo *out,float *peak){
-    int target=input.model;
-    bool sounding=false;
-    for(int j=0;j<count;j++) sounding|=bank->gain[j]>0;
-    if(!sounding){
-        if(target<0) return false;
+static Motion motion(Bank *bank,int model){
+    if(model<0)return (Motion){.model=-1};
+    Motion state={.model=model,.speed=bank->speed,.busy=workInProgress(bank,model)};
+    if(model==cardReader){
+        state.position=bank->reader.position;
+        state.energy=bank->reader.meter;
+    }else if(model==relayComputer){
+        state.contacts=bank->relays.contacts;
+        state.energy=bank->relays.meter;
+    }else if(model<mainframe)state.energy=drive_meter(&bank->drive);
+    else{
+        state.energy=machine_meter(&bank->machine);
+        if(model==dotMatrix)state.position=printer_position(&bank->machine);
+    }
+    return state;
+}
+
+static float sourceSample(Bank *bank,int model,float activity,float air){
+    float speed=bank->speed;
+    if(model==cardReader)return card_sample(&bank->reader,activity,speed,air);
+    if(model==relayComputer)return relay_sample(&bank->relays,activity,speed,air);
+    if(model<mainframe)return drive_sample(&bank->drive,model,activity,speed,air);
+    return machine_sample(&bank->machine,model,activity,speed,air);
+}
+
+static bool mixBank(int row,Input input,bool working,const float *air,Stereo *out,float *peak){
+    int model=slotModel[row];
+    Bank *bank=&audio.banks[row];
+    bool enabled=input.model>=0;
+    if(bank->gain<=0){
+        if(!enabled)return false;
         bank->pan=input.pan;
     }
-    if(linked) bank->activity=input.load;
+    bank->activity=input.load;
     float panStep=(input.pan-bank->pan)/frames;
+    float acceleration=enabled?1.f/(model<mainframe?144000:48000):-1.f/24000;
     for(int i=0;i<frames;i++){
         bank->level+=(input.level-bank->level)*.002f;
-        if(bank->level<.000001f) bank->level=0;
-        bank->activity+=(input.load-bank->activity)*.001f;
-        if(bank->activity<.00001f) bank->activity=0;
-        float s=0;
-        for(int j=0;j<count;j++){
-            bool enabled=j==target;
-            if(!enabled && bank->gain[j]<=0) continue;
-            bank->gain[j]=fminf(1,fmaxf(0,bank->gain[j]+(enabled?1.f/6000:-1.f/9600)));
-            bank->speed[j]=fminf(1,fmaxf(0,bank->speed[j]+(enabled?1.f/(j<2?144000:48000):-1.f/24000)));
-            float activity=enabled || !linked?bank->activity:0;
-            float sample=j<2?drive_sample(&bank->drives[j],j,activity,bank->speed[j],air[i],linked):
-                machine_sample(&bank->machines[j-2],j,activity,bank->speed[j],air[i]);
-            s+=sample*bank->gain[j];
-            if(bank->gain[j]==0) bank->speed[j]=0;
+        if(bank->level<.000001f)bank->level=0;
+        bank->gain=fminf(1,fmaxf(0,bank->gain+(enabled?1.f/6000:-1.f/9600)));
+        bank->speed=fminf(1,fmaxf(0,bank->speed+acceleration));
+        if(!bank->gain){
+            bank->speed=0;
+            break;
         }
-        float v=s*bank->level;
-        if(peak) *peak=fmaxf(*peak,fabsf(v));
+        float sample=sourceSample(bank,model,working?bank->activity:0,air[i]);
+        if(working && !workInProgress(bank,model))working=false;
+        float v=sample*bank->gain*bank->level;
+        *peak=fmaxf(*peak,fabsf(v));
         float pan=bank->pan+panStep*(i+1);
         out[i].left+=v*sqrtf(fmaxf(0,1-pan));
         out[i].right+=v*sqrtf(fmaxf(0,1+pan));
@@ -97,8 +143,8 @@ static bool mixBank(Bank *bank,Input input,bool linked,const float *air,Stereo *
 }
 
 static void render(Stereo *out) {
-    int selected=audio.selected;
-    bool on=audio.playing, mix=audio.mixing;
+    int solo=audio.solo;
+    bool on=audio.playing,linked=audio.linked && !solo;
     float volume=audio.volume*.01f, fan=audio.fan*.01f;
     float air[frames], peaks[channels]={0};
     memset(out,0,frames*sizeof(*out));
@@ -106,22 +152,17 @@ static void render(Stereo *out) {
         audio.airflow+=(fan-audio.airflow)*.001f;
         air[i]=audio.airflow;
     }
-    Bank *solo=&audio.banks[0];
-    Input single={on&&!mix?selected:-1,audio.load*.01f,1,0};
-    bool busy=mixBank(solo,single,false,air,out,NULL);
-    bool linked=audio.linked;
+    bool busy=false;
     Input rows[channels];
     for(int i=0;i<channels;i++){
         Channel *ch=&audio.strip[i];
-        rows[i]=(Input){on && mix && ch->enabled?ch->model:-1,ch->activity*.01f,ch->volume*.01f,ch->pan*.01f};
+        bool enabled=solo?solo==i+1:ch->enabled;
+        rows[i]=(Input){on && enabled?slotModel[i]:-1,ch->activity*.01f,ch->volume*.01f,
+                        ch->pan*.01f,ch->frequency*.01f};
     }
-    if(linked && on && mix) advanceJobs(&audio.jobs,audio.banks+1,rows);
-    else if(audio.jobs.number) audio.jobs=(Jobs){.rng=audio.jobs.rng};
+    unsigned running=scheduleWork(&audio.jobs,audio.banks,rows,linked,audio.intensity*.01f);
     for(int i=0;i<channels;i++){
-        if(linked && i+1!=audio.jobs.active) rows[i].load=0;
-        Bank *bank=&audio.banks[i+1];
-        bank->machines[2].sparse=!linked;
-        busy|=mixBank(bank,rows[i],linked,air,out,&peaks[i]);
+        busy|=mixBank(i,rows[i],running&(1u<<i),air,out,&peaks[i]);
     }
     audio.quiet=false;
     int click=atomic_exchange(&audio.click,0);
@@ -139,15 +180,11 @@ static void render(Stereo *out) {
         out[i].right=right/sqrtf(1+right*right);
     }
     if(os_unfair_lock_trylock(&audio.lock)){
-        if(!mix)for(int i=0;i<frames;i++) audio.scope.wave[i]=out[i].left;
         audio.scope.jobNumber=audio.jobs.number;
         audio.scope.jobRow=audio.jobs.active;
-        audio.scope.jobModel=audio.jobs.model;
+        audio.scope.jobModel=audio.jobs.active || audio.jobs.pending?audio.jobs.model:-1;
         memcpy(audio.scope.peaks,peaks,sizeof peaks);
-        audio.scope.energy=selected<2?drive_meter(&solo->drives[selected]):machine_meter(&solo->machines[selected-2]);
-        audio.scope.speed=solo->speed[selected];
-        audio.scope.carriage=printer_position(&solo->machines[2]);
-        audio.scope.model=selected;
+        for(int i=0;i<channels;i++)audio.scope.motion[i]=motion(&audio.banks[i],rows[i].model);
         os_unfair_lock_unlock(&audio.lock);
     }
     audio.quiet=!on && !audio.tail;
@@ -176,9 +213,8 @@ static inline void shutdownAudio(void){
     disposeQueue();
     audio.quiet=true;
     audio.click=0;
-    for(int i=0;i<=channels;i++){
-        memset(audio.banks[i].gain,0,sizeof audio.banks[i].gain);
-        memset(audio.banks[i].speed,0,sizeof audio.banks[i].speed);
+    for(int i=0;i<channels;i++){
+        audio.banks[i].gain=audio.banks[i].speed=0;
     }
     audio.jobs=(Jobs){.rng=audio.jobs.rng};
     audio.control.remaining=0;
