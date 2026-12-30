@@ -1,5 +1,8 @@
 #import <Cocoa/Cocoa.h>
 #import "engine.h"
+#ifdef MAINFRAME_UPDATES
+#import "updates.h"
+#endif
 #import "art.h"
 #import "cabinets.h"
 #import "cutaway_art.h"
@@ -290,6 +293,9 @@ static NSImage *raster(NSSize size,void (^paint)(CGContextRef)){
 @interface Panel : NSView <NSApplicationDelegate,NSMenuItemValidation>
 @end
 @implementation Panel {
+#ifdef MAINFRAME_UPDATES
+    MainframeUpdates *updates;
+#endif
     NSTimer *timer;
     int dragging, silentTicks, retryTicks, selectedUnit, lastDial;
     unsigned litKeys;
@@ -319,6 +325,11 @@ static NSImage *raster(NSSize size,void (^paint)(CGContextRef)){
 -(BOOL)acceptsFirstMouse:(NSEvent*)event{return YES;}
 -(BOOL)mouseDownCanMoveWindow{return NO;}
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender{return YES;}
+#ifdef MAINFRAME_UPDATES
+-(void)applicationDidFinishLaunching:(NSNotification *)note{
+    updates=[[MainframeUpdates alloc] initWithMenu:NSApp.mainMenu.itemArray.firstObject.submenu];
+}
+#endif
 -(void)applicationWillTerminate:(NSNotification*)note{shutdownAudio();}
 -(void)viewDidChangeEffectiveAppearance{
     [super viewDidChangeEffectiveAppearance];
@@ -710,6 +721,9 @@ static NSImage *raster(NSSize size,void (^paint)(CGContextRef)){
     if(!audio.playing){
         litKeys=0;
         scope.jobRows=scope.jobNumber=0;
+#ifdef MAINFRAME_UPDATES
+        [updates playbackStopped];
+#endif
     }
     [self sound:2];
 }

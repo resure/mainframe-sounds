@@ -23,14 +23,32 @@ Mainframe\ Sounds.app/Contents/MacOS/MainframeSounds: $(SOURCES) .build/Mainfram
 run: all
 	open "$(APP)"
 
-.PHONY: universal release
+.PHONY: universal sparkle updater test-updates test-feed release
 universal: .build/MainframeSounds .build/Mainframe.icns
 
 .build/MainframeSounds: $(SOURCES)
 	mkdir -p .build
 	clang $(FLAGS) -arch arm64 -arch x86_64 main.m -o $@
 
-release: test universal
+sparkle: .build/Sparkle/.ready
+
+.build/Sparkle/.ready: scripts/sparkle.sh
+	sh scripts/sparkle.sh
+
+.build/MainframeSounds-updater: $(SOURCES) updates.h .build/Sparkle/.ready
+	clang $(FLAGS) -arch arm64 -arch x86_64 -DMAINFRAME_UPDATES=1 -F.build/Sparkle main.m -o $@
+
+updater: .build/MainframeSounds-updater .build/Mainframe.icns
+	sh scripts/package-updater.sh ".build/updates/$(APP)"
+
+test-updates: sparkle
+	clang $(FLAGS) -F.build/Sparkle updates_test.m -o .build/updates_test
+	.build/updates_test
+
+test-feed: .build/MainframeSounds-updater .build/Mainframe.icns
+	sh scripts/test-appcast.sh
+
+release: test test-updates test-feed
 	sh scripts/notarize.sh
 
 .PHONY: test

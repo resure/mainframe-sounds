@@ -6,6 +6,12 @@ Open the release ZIP and drag **Mainframe Sounds.app** into Applications. The un
 
 To build from source, install the Xcode Command Line Tools and run `make run` in the project directory.
 
+## Updates
+
+If you use version 1.1 or earlier, download the first version with the updater manually from [GitHub Releases](https://github.com/resure/mainframe-sounds/releases). On macOS 12 or later, **Mainframe Sounds → Check for Updates…** checks immediately. On macOS 11, **View Releases…** opens the downloads page.
+
+**Check Automatically** is on by default. The app checks GitHub Releases about once a day while it is open. If an update arrives during playback, **Update Available…** appears in the menu and the prompt waits until you press Stop. To download updates in the background and apply them when you quit, turn on **Install Updates on Quit**.
+
 ## Run the mainframe
 
 Press **Start** or **Space**. **Job Path** shows all seven cabinets. Each switch below the display turns its cabinet on or off. An orange lamp means the unit is enabled. When it works, the lamp turns green and the cabinet lights up.
@@ -53,15 +59,26 @@ The light to the left of **MAINFRAME SOUNDS** turns on while any unit works and 
 
 Toggle clicks and slider ticks in **Mainframe Sounds → Control Sounds**. Choose Follow System, Light or Dark from the Appearance menu. Drag a corner to resize the panel or use the green window button for fullscreen. Minimize to keep listening while the display sleeps.
 
-AppKit draws the panel and Core Audio plays locally synthesized 48 kHz stereo. If output stops unexpectedly, the app retries while playback is requested. Press Stop to cancel. No samples, network access, external packages or Rust toolchain are needed.
+AppKit draws the panel and Core Audio plays locally synthesized 48 kHz stereo. If output stops unexpectedly, the app retries while playback is requested. Press Stop to cancel. Playback works offline. The standard `make run` build has no updater or external dependencies.
 
 Run `make test` for offline audio, scheduling, saved mixes, layout and redraw checks. Run `make test-audio` with an audio device available to test recovery. It stops and restarts only its own muted Core Audio queue.
 
+## Build and test the updater
+
+Run `make updater` to build the universal app at `.build/updates/Mainframe Sounds.app`. The first build uses the GitHub CLI to download a pinned [Sparkle](https://sparkle-project.org/) archive and verifies its SHA-256 checksum. Later builds reuse the framework. This local build is ad hoc signed.
+
+Run `make test-updates` to check menu actions and playback reminders offline. `make test-feed` signs a disposable copy with a temporary key, verifies the feed and download, and checks that altered copies are rejected. Neither test needs the release key.
+
 ## Build a release
 
-Run `make test universal` to test the app and compile both architectures. To sign and notarize it, run `sh scripts/notarize.sh` from the project root with Xcode selected and these settings supplied to the script.
+Increase `CFBundleVersion` for every update and set `CFBundleShortVersionString` to the release version. With Xcode selected, supply the release settings to `make release`.
 
 - `APPLE_SIGNING_IDENTITY` selects a Developer ID Application identity in Keychain.
 - `APPLE_API_KEY_PATH`, `APPLE_API_KEY` and `APPLE_API_ISSUER` give the path, key ID and issuer ID for an App Store Connect team key.
+- Optional `RELEASE_NOTES` points to a Markdown file to embed in the signed feed.
 
-`make release` combines both steps. The script submits the signed app to Apple, attaches the notarization ticket, then checks the signature, ticket and Gatekeeper assessment on a freshly extracted copy. The ZIP and SHA-256 checksum go into `dist/`. Publishing is a separate step.
+Sparkle uses a separate signing key in Keychain under the app’s bundle identifier. Its public key must match `SUPublicEDKey` in `Info.plist`. On a new signing Mac, run `make sparkle` and [import the original key](https://sparkle-project.org/documentation/#eddsa-ed25519-signatures) from the encrypted backup with `.build/Sparkle/bin/generate_keys --account local.machinenoise.panel -f /path/to/backup`. Remove the temporary export afterward. Generating a replacement would prevent existing installations from accepting updates.
+
+`make release` runs the tests, signs the universal app and its helpers, and submits the app to Apple for notarization. It staples the ticket and checks a fresh copy with Gatekeeper. Sparkle signs the final ZIP and the feed. The release script verifies both signatures, the bundle identifier, versions and download URL before moving the files into `dist/`.
+
+Publishing is separate. Attach the ZIP, its `.sha256` checksum and the unchanged `appcast.xml` to the same GitHub release tagged `v<version>`. Mark it latest when all three assets are present. The app reads [the latest release’s feed](https://github.com/resure/mainframe-sounds/releases/latest/download/appcast.xml), which points to that version’s ZIP. Every future latest release needs its own signed feed.

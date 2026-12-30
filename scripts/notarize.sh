@@ -11,20 +11,23 @@ notary() {
         --issuer "$APPLE_API_ISSUER" --output-format json
 }
 
+account=$(plutil -extract CFBundleIdentifier raw Info.plist)
+public=$(.build/Sparkle/bin/generate_keys --account "$account" -p)
+if [ -z "$public" ] || [ "$public" != "$(plutil -extract SUPublicEDKey raw Info.plist)" ]; then
+    echo "The Sparkle signing key in Keychain does not match this app." >&2
+    exit 1
+fi
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 name="Mainframe Sounds.app"
 archive="Mainframe-Sounds-$version-macOS.zip"
 work=$(mktemp -d .build/release.XXXXXX)
 app="$work/$name"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp -X Info.plist "$app/Contents/"
-cp -X .build/Mainframe.icns "$app/Contents/Resources/"
-cp -X .build/MainframeSounds "$app/Contents/MacOS/"
-for arch in arm64 x86_64; do
-    lipo "$app/Contents/MacOS/MainframeSounds" -verify_arch "$arch"
-done
-codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$app"
-codesign --verify --strict "$app"
+files="$work/files"
+mkdir "$files"
+if [ -n "${RELEASE_NOTES:-}" ]; then
+    cp -X "$RELEASE_NOTES" "$files/${archive%.zip}.md"
+fi
+sh scripts/package-updater.sh "$app" release
 ditto -c -k --sequesterRsrc --keepParent "$app" "$work/upload.zip"
 
 notary submit "$work/upload.zip" > "$work/submission.json"
@@ -38,15 +41,14 @@ if [ "$(plutil -extract status raw "$work/result.json")" != Accepted ]; then
 fi
 
 xcrun stapler staple "$app"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$work/$archive"
-ditto -x -k "$work/$archive" "$work/verify"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$files/$archive"
+ditto -x -k "$files/$archive" "$work/verify"
 verified="$work/verify/$name"
-codesign --verify --deep --strict "$verified"
+codesign --verify --deep --strict --all-architectures "$verified"
 xcrun stapler validate "$verified"
 spctl --assess --type execute --verbose "$verified"
 
+sh scripts/appcast.sh "$verified/Contents/Info.plist" "$files" --account "$account"
+(cd "$files" && shasum -a 256 "$archive" > "$archive.sha256" && shasum -a 256 --check "$archive.sha256")
 mkdir -p dist
-mv "$work/$archive" dist/
-cd dist
-shasum -a 256 "$archive" > "$archive.sha256"
-shasum -a 256 --check "$archive.sha256"
+mv "$files/$archive" "$files/$archive.sha256" "$files/appcast.xml" dist/
