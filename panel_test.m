@@ -52,7 +52,9 @@
 @end
 
 static NSBitmapImageRep *capture(Panel *panel,NSRect rect){
-    NSBitmapImageRep *image=[panel bitmapImageRepForCachingDisplayInRect:rect];
+    NSBitmapImageRep *image=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+        pixelsWide:rect.size.width pixelsHigh:rect.size.height bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
     assert(image.pixelsWide==rect.size.width && image.pixelsHigh==rect.size.height && image.samplesPerPixel==4);
     [panel cacheDisplayInRect:rect toBitmapImageRep:image];
     return image;
